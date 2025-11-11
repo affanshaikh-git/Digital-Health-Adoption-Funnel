@@ -1,0 +1,25 @@
+# Digital Health Adoption Funnel
+
+Exploratory Data Analysis (EDA) for a portfolio-friendly digital health adoption funnel dataset.
+
+## Project Structure
+
+DigitalHealthAdoptionFunnel/
+├─ DigitalHealthAdoptionFunnel.Rmd # Main R Markdown for EDA
+├─ data/ # Raw Excel data
+├─ output/ # Plots, tables, exports (ignored in Git)
+├─ scripts/ # Optional helper scripts
+
+
+## Workflow
+
+1. Open `DigitalHealthAdoptionFunnel.Rmd` in RStudio.
+2. Knit to HTML for a full EDA report.
+3. Outputs (plots, tables) go to `output/` (not tracked by Git).
+4. Commit & push your changes to GitHub.
+
+## Requirements
+
+- R >= 4.2
+- RStudio
+- Packages: `tidyverse`, `readxl`, `janitor`, `skimr`, `stargazer`, `car`, `rcompanion`, `leaps`, `factoextra`, `cluster`

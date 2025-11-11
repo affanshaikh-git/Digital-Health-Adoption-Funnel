@@ -1,0 +1,3743 @@
+---
+title: "Digital Health Adoption Funnel"
+author: "Affan Shaikh"
+date: '2025-08-01'
+output: html_document
+  toc: true
+  toc_float: true
+  theme: flatly
+---
+
+EDA Objectives
+1. Key Insights
+  a. What trends or patterns do you observe across the funnel?
+  b. Are there any drop-off points, inconsistencies, or usage gaps worth flagging?
+2. Challenges
+  a. Where do you see potential pain points or friction in the patient journey?
+  b. What’s surprising or ambiguous?
+3. Opportunities & Recommendations
+  a. Suggest 1–2 data-driven ideas or interventions to improve enrollment, activation, or engagement.
+  b. If applicable, identify what additional data might help validate these ideas or uncover root causes.
+
+---
+Data Dictionary
+Order Date:	(date) Date the health system provider submitted the order
+Enrollment / Activation Date:	(date) Date patient created their mobile app account 
+Daily Utilization:	(#) Count of days patient completed at least one target task
+Weekly Utilization:	(#) Count of weeks patient completed at least one target task 
+Total Health Exam:	(#) Count of total heart health exams completed by patient
+Weekly Health Exam:	(#) Count of weeks patient completed at least one health exam
+Total Reports Generated:	(#) Count of reports summarizing patient activity that were generated and reviewed by the program's clinical review team (these reviews may / may not result in a report being escalated to the health system provider)
+Total Reports Escalated to Treating Physician: (#) Count of reports escalated to the health system provider (reports are escalated if an abnormality is identified by the Clinical Review Team)
+Last Health Exam Date: (date)	Most recent date in which patient completed a heart health exam
+Last Login Date: (date)	Most recent date in which patient logged into their mobile app account
+	
+Date Range	January 1, 2025 to July 23, 2025
+
+---
+## Libraries
+
+```{r libraries, message=FALSE, warning=FALSE}
+
+# Function to safely install & load packages
+safe_load <- function(pkgs) {
+  for (pkg in pkgs) {
+    if (!require(pkg, character.only = TRUE)) {
+      install.packages(pkg, dependencies = TRUE)
+      library(pkg, character.only = TRUE)
+    }
+  }
+}
+
+# List of required packages
+required_packages <- c(
+  "tidyverse",   # dplyr, ggplot2, tidyr, readr, etc.
+  "readxl",      # Read Excel files
+  "janitor",     # Clean column names
+  "skimr",       # Quick EDA
+  "stargazer",   # Tables
+  "car",
+  "rcompanion",
+  "leaps",
+  "factoextra",  # Clustering visualization
+  "cluster",     # Clustering algorithms
+  "lubridate"   # Convert columns to dates
+)
+
+# Load all packages (install if missing)
+safe_load(required_packages)
+
+# Extra packages
+install.packages(c("igraph", "networkD3"), dependencies = TRUE, repos = "https://cloud.r-project.org", type = "binary")
+install.packages("htmltools", repos = "https://cloud.r-project.org")
+```
+```{r}
+library("networkD3")
+library("igraph")
+library(dplyr)
+library(ggplot2)
+```
+
+## Setup
+
+```{r}
+
+# Global chunk options for clean output
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+
+# Clean environment
+rm(list = ls())
+
+# Ensure required folders exist
+dirs <- c("data", "output", "scripts")
+for (d in dirs) {
+  if (!dir.exists(d)) dir.create(d)
+}
+
+```
+
+## Load Data
+
+```{r}
+# Load and clean data
+data <- read_excel("Customer_Insights_Lead_Interview_Exercise.xlsx") %>%
+  janitor::clean_names()
+
+# Load Excel (rename to remove spaces first if needed)
+data <- read_excel("Customer_Insights_Lead_Interview_Exercise.xlsx") %>%
+  clean_names()
+
+# --- Automatic Date Parsing ---
+# Convert columns containing "date" to proper Date type
+date_cols <- grep("date", names(data), value = TRUE)
+
+data <- data %>%
+  mutate(across(all_of(date_cols), ~ suppressWarnings(mdy(.x))))
+
+# Preview data
+glimpse(data)
+
+```
+
+## Data Overview
+
+```{r}
+# Summary Statistics
+summary(data)
+
+# Skim overview
+skimr::skim(data)
+
+```
+Insights
+- 10 unique health systems
+
+## Univariate Analysis
+
+Order Date:	(date) Date the health system provider submitted the order
+Enrollment / Activation Date:	(date) Date patient created their mobile app account 
+Daily Utilization:	(#) Count of days patient completed at least one target task
+Weekly Utilization:	(#) Count of weeks patient completed at least one target task 
+Total Health Exam:	(#) Count of total heart health exams completed by patient
+Weekly Health Exam:	(#) Count of weeks patient completed at least one health exam
+Total Reports Generated:	(#) Count of reports summarizing patient activity that were generated and reviewed by the program's clinical review team (these reviews may / may not result in a report being escalated to the health system provider)
+Total Reports Escalated to Treating Physician: (#) Count of reports escalated to the health system provider (reports are escalated if an abnormality is identified by the Clinical Review Team)
+Last Health Exam Date: (date)	Most recent date in which patient completed a heart health exam
+Last Login Date: (date)	Most recent date in which patient logged into their mobile app account
+
+```{r}
+# Categorical variables
+# Order Date:	(date) Date the health system provider submitted the order
+# Enrollment / Activation Date:	(date) Date patient created their mobile app account 
+# Last Health Exam Date: (date)	Most recent date in which patient completed a heart health exam
+# Last Login Date: (date)	Most recent date in which patient logged into their mobile app account
+# Health System Provider ID
+
+# Function to plot counts over time with readable dates, labels, print, and summary table
+eda_time_series <- function(df, date_col, value_col, title, show_labels = TRUE, show_table = FALSE, y_limits = NULL) {
+  p <- ggplot(df, aes(x = {{ date_col }}, y = {{ value_col }})) +
+    geom_col(fill = "steelblue") +
+    labs(title = title, x = "Date", y = "Count") +
+    scale_x_date(date_labels = "%b %d", date_breaks = "1 week") +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+  # Add labels if requested
+  if (show_labels) {
+    p <- p + geom_text(aes(label = {{ value_col }}), vjust = "-0.3", size = 3)
+  }
+
+  # Apply y-axis limits if provided
+  if (!is.null(y_limits)) {
+    p <- p + coord_cartesian(ylim = y_limits) 
+    # Or, if you prefer removing data outside the limits, use:
+    # p <- p + ylim(y_limits) 
+  }
+  
+  # Print the plot
+  print(p)
+  
+  # Optionally return a nicely formatted summary table
+  if (show_table) {
+    knitr::kable(df %>% arrange(desc({{ value_col }})), caption = paste("Summary Table:", title))
+  }
+}
+
+data %>%
+  count(order_date) %>%
+  eda_time_series(order_date, n, "Orders per Date", show_labels= TRUE, show_table = TRUE, y_limits = c(0,12))
+  
+data %>%
+  count(enrollment_activation_date, na.rm = TRUE) %>%
+  eda_time_series(enrollment_activation_date, n, "Enrollment / Activation Date", show_labels= TRUE, show_table = TRUE, y_limits = c(0,5))
+
+data %>%
+  count(last_health_exam_date) %>%
+  eda_time_series(last_health_exam_date, n, "Last Health Exam date", show_labels= TRUE, show_table = TRUE, y_limits = c(0,20))
+
+data %>%
+  count(last_login_date) %>%
+  eda_time_series(last_login_date, n, "Last Login Date", show_labels= TRUE, show_table = TRUE, y_limits = c(0,20))
+
+eda_catergorical <- function(df, cat_col, value_col, title, show_labels = TRUE, show_table = FALSE, y_limits = NULL) {
+  p <- ggplot(df, aes(x = {{ cat_col }}, y = {{ value_col }})) +
+    geom_col(fill = "steelblue") +
+    labs(title = title, x = "Categories", y = "Count") +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+  # Add labels if requested
+  if (show_labels) {
+    p <- p + geom_text(aes(label = {{ value_col }}), vjust = "-0.3", size = 3)
+  }
+
+  # Apply y-axis limits if provided
+  if (!is.null(y_limits)) {
+    p <- p + coord_cartesian(ylim = y_limits) 
+    # Or, if you prefer removing data outside the limits, use:
+    # p <- p + ylim(y_limits) 
+  }
+  
+  # Print the plot
+  print(p)
+  
+  # Optionally return a nicely formatted summary table
+  if (show_table) {
+    knitr::kable(df %>% arrange(desc({{ value_col }})), caption = paste("Summary Table:", title))
+  }
+}
+
+data %>%
+  count(health_system_provider_id) %>%
+  eda_catergorical(health_system_provider_id, n, "Health Systems", show_labels= TRUE, show_table = TRUE, y_limits = c(0,75))
+
+```
+
+
+```{r}
+# Continuous variables
+# Daily Utilization:	(#) Count of days patient completed at least one target task
+# Weekly Utilization:	(#) Count of weeks patient completed at least one target task 
+# Total Health Exam:	(#) Count of total heart health exams completed by patient
+# Weekly Health Exam:	(#) Count of weeks patient completed at least one health exam
+# Total Reports Generated:	(#) Count of reports summarizing patient activity that were generated and reviewed by the program's clinical review team (these reviews may / may not result in a report being escalated to the health system provider)
+# Total Reports Escalated to Treating Physician: (#) Count of reports escalated to the health system provider (reports are escalated if an abnormality is identified by the Clinical Review Team)Order Date:	(date) Date the health system provider submitted the order
+
+# Continuous Variable EDA Function
+eda_continuous <- function(df, var, bins = 30, title = NULL, show_labels = FALSE, show_table = TRUE) {
+  
+  var_name <- deparse(substitute(var))
+  title <- ifelse(is.null(title), paste("Distribution of", var_name), title)
+  
+  # Compute summary stats
+  summary_tbl <- df %>%
+    summarise(
+      Variable = var_name,
+      Count = sum(!is.na({{ var }})),
+      Sum = sum({{ var}}),
+      Missing = sum(is.na({{ var }})),
+      Mean = mean({{ var }}, na.rm = TRUE),
+      Median = median({{ var }}, na.rm = TRUE),
+      SD = sd({{ var }}, na.rm = TRUE),
+      Min = min({{ var }}, na.rm = TRUE),
+      Max = max({{ var }}, na.rm = TRUE),
+      Q1 = quantile({{ var }}, 0.25, na.rm = TRUE),
+      Q3 = quantile({{ var }}, 0.75, na.rm = TRUE)
+    )
+  
+  # Histogram Plot
+  p <- ggplot(df, aes(x = {{ var }})) +
+    geom_histogram(fill = "steelblue", bins = bins, color = "white") +
+    labs(title = title, x = var_name, y = "Count") +
+    theme_minimal()
+  
+  # Optional labels above bars
+  if (show_labels) {
+    p <- p + geom_text(stat = "bin", bins = bins, aes(label = after_stat(count)), 
+                       vjust = -0.5, size = 3)
+  }
+  
+  # Print plot
+  print(p)
+  
+  # Return table if requested
+  if (show_table) {
+    return(knitr::kable(summary_tbl, digits = 2, caption = paste("Summary Stats:", var_name)))
+  }
+}
+
+eda_continuous(data, daily_utilization, bins = 20, show_labels = TRUE, show_table = TRUE)
+
+eda_continuous(data, weekly_utilization, bins = 20, show_labels = TRUE, show_table = TRUE)
+
+eda_continuous(data, total_health_exam, bins = 15, show_labels = TRUE, show_table = TRUE)
+
+eda_continuous(data, weekly_health_exam, bins = 20, show_labels = TRUE, show_table = TRUE)
+
+eda_continuous(data, total_reports_generated, bins = 20, show_labels = TRUE, show_table = TRUE)
+
+eda_continuous(data, total_reports_escalated_to_treating_physician, bins = 20, show_labels = TRUE, show_table = TRUE)
+```
+
+```{r}
+# Derived funnel metrics
+funnel <- data %>%
+  mutate(
+    is_activated = !is.na(enrollment_activation_date),
+    used_app = daily_utilization > 0,
+    no_app_use = is_activated & daily_utilization == 0 # Activated users with no usage
+  ) %>%
+  summarise(
+    orders = n(),
+    activated_pop = sum(is_activated, na.rm = TRUE),
+    not_activated_pop = sum(!is_activated, na.rm = TRUE),
+    active_pop = sum(used_app, na.rm = TRUE),
+    non_active_pop = sum(no_app_use, na.rm = TRUE)
+  )
+
+funnel
+
+```
+## Sankey Funnel
+
+```{r}
+# Sankey graph visualization
+
+# Prepare your nodes
+nodes <- data.frame(name = c(
+  "Ordered",            # Node 0
+  "Activated",          # Node 1
+  "Not Activated",      # Node 2
+  "Active Users",       # Node 3
+  "Non-Active Users"    # Node 4
+))
+
+# Calculate counts
+links <- data.frame(
+  source = c(0, 0, 1, 1),  # From Order → Activated/Not Activated → Active/Non-Active
+  target = c(1, 2, 3, 4),
+  value  = c(
+    funnel$activated_pop,
+    funnel$not_activated_pop,
+    funnel$active_pop,
+    funnel$non_active_pop
+  )
+)
+
+# Colors are mapped to node index: 0=Ordered, 1=Activated, 2=Not Activated, 3=Active, 4=Non-Active
+color_scale <- 'd3.scaleOrdinal()
+                .domain(["0","1","2","3","4"])
+                .range(["blue","lightblue","red","green","orange"])'
+
+sankey <- sankeyNetwork(
+  Links = links,
+  Nodes = nodes,
+  Source = "source",
+  Target = "target",
+  Value = "value",
+  NodeID = "name",
+  fontSize = 14,
+  nodeWidth = 30
+)
+
+sankey
+
+```
+
+
+```{r}
+
+plot_patient_journey <- function(data, site, save_plot = FALSE, file_type = "png", width = 12, height = 8, dpi = 300) {
+  
+  # Clean and prepare the data
+  patient_gantt <- data %>%
+    select(health_system_provider_id, patient_id, order_date, enrollment_activation_date, last_login_date, last_health_exam_date) %>%
+    
+    # Convert date columns to YMD Date format
+    mutate(
+      order_date = ymd(order_date),
+      activation_date = ymd(enrollment_activation_date),
+      last_login_date = ymd(last_login_date),
+      last_health_exam_date = ymd(last_health_exam_date)
+    ) %>%
+    
+    # Arrange patients by their order date
+    arrange(order_date) %>%
+    
+    # Filter for the selected site
+    filter(health_system_provider_id == site) %>%
+    
+    # Define timeline start and end
+    mutate(
+      journey_start = order_date,
+      journey_end = coalesce(last_login_date, activation_date),  # last login if available, else activation
+      patient_label = factor(patient_id, levels = unique(patient_id))
+    )
+  
+  # Determine whether to hide patient IDs if there are too many
+  hide_ids <- nrow(patient_gantt) > 30
+  
+  # Generate ggplot
+  p <- ggplot(patient_gantt, aes(y = patient_label)) +
+    # Draw a line for each patient's journey
+    geom_segment(aes(x = journey_start, xend = journey_end,
+                     y = patient_label, yend = patient_label),
+                 color = "black", size = 1) +
+    
+    # Add points for order, activation, last login, and health exam
+    geom_point(aes(x = order_date), color = "blue", size = 3) +
+    geom_point(aes(x = activation_date), color = "lightblue", size = 3) +
+    geom_point(aes(x = last_login_date), color = "red", size = 3, shape = 1) +        # Hollow circle
+    geom_point(aes(x = last_health_exam_date), color = "purple", size = 3, shape = 2) + # Hollow triangle
+    
+    # Dynamic title
+    labs(
+      title = paste("Patient Journey Timeline - Site", site),
+      x = "Date",
+      y = "Patient ID",
+      caption = "Blue = Order | Light Blue = Activation | Red = Last Login | Purple = Last Health Exam"
+    ) +
+    theme_minimal() +
+    theme(
+      axis.text.y = if (hide_ids) element_blank() else element_text(size = 8),
+      axis.ticks.y = element_blank()
+    )
+  
+    # Save plot if requested
+  if (save_plot) {
+    file_name <- paste0("Patient_Journey_Site_", site, ".", file_type)
+    ggsave(filename = file_name, plot = p, width = width, height = height, dpi = dpi)
+    message("Plot saved as: ", file_name)
+  }
+  
+  return(p)
+}
+
+plot_patient_journey(data, site = "A", save_plot = TRUE)
+plot_patient_journey(data, site = "B", save_plot = TRUE)
+plot_patient_journey(data, site = "C", save_plot = TRUE)
+plot_patient_journey(data, site = "D", save_plot = TRUE)
+plot_patient_journey(data, site = "E", save_plot = TRUE)
+plot_patient_journey(data, site = "F", save_plot = TRUE)
+plot_patient_journey(data, site = "G", save_plot = TRUE)
+plot_patient_journey(data, site = "H", save_plot = TRUE)
+plot_patient_journey(data, site = "I", save_plot = TRUE)
+plot_patient_journey(data, site = "J", save_plot = TRUE)
+
+```
+
+## Add Status to Data 
+
+```{r}
+
+data <- data %>%
+  mutate(
+    status = case_when(
+      is.na(enrollment_activation_date) ~ "Not Activated",
+      !is.na(enrollment_activation_date) & daily_utilization > 0 ~ "Active User",
+      !is.na(enrollment_activation_date) & daily_utilization == 0 ~ "Non-Active User"
+    )
+  )
+
+table(data$status)
+
+```
+
+```{r}
+
+
+
+```
+
+
+# Bi-vartiate Analysis
+
+```{r}
+# Continuous, Categorical Bi-variate Function
+
+bivariate_analysis <- function(df, var_x, var_y, show_table = TRUE, show_test = TRUE) {
+  # Convert inputs to symbols
+  x <- rlang::sym(var_x)
+  y <- rlang::sym(var_y)
+  
+  # Detect variable types
+  x_is_numeric <- is.numeric(df[[var_x]])
+  y_is_numeric <- is.numeric(df[[var_y]])
+  
+  # Initialize output list
+  output <- list()
+  
+  # Case 1: Continuous vs Continuous
+  if (x_is_numeric & y_is_numeric) {
+    p <- ggplot(df, aes(x = !!x, y = !!y)) +
+      geom_point(alpha = 0.6) +
+      geom_smooth(method = "lm", se = TRUE, color = "red") +
+      labs(title = paste("Scatterplot of", var_y, "vs", var_x))
+    
+    if (show_test) {
+      output$correlation <- cor.test(df[[var_x]], df[[var_y]], use = "complete.obs")
+    }
+  }
+  
+  # Case 2: Categorical vs Continuous
+  else if (!x_is_numeric & y_is_numeric) {
+    p <- ggplot(df, aes(x = !!x, y = !!y)) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      labs(title = paste("Distribution of", var_y, "by", var_x))
+    
+    if (show_test) {
+      # ANOVA if >2 groups, else t-test
+      groups <- length(unique(df[[var_x]]))
+      if (groups > 2) {
+        output$anova <- summary(aov(df[[var_y]] ~ df[[var_x]]))
+      } else {
+        output$t_test <- t.test(df[[var_y]] ~ df[[var_x]])
+      }
+    }
+  }
+  
+  # Case 3: Continuous vs Categorical
+  else if (x_is_numeric & !y_is_numeric) {
+    p <- ggplot(df, aes(x = !!y, y = !!x)) +
+      geom_boxplot(fill = "steelblue", alpha = 0.7) +
+      labs(title = paste("Distribution of", var_x, "by", var_y))
+    
+    if (show_test) {
+      groups <- length(unique(df[[var_y]]))
+      if (groups > 2) {
+        output$anova <- summary(aov(df[[var_x]] ~ df[[var_y]]))
+      } else {
+        output$t_test <- t.test(df[[var_x]] ~ df[[var_y]])
+      }
+    }
+  }
+  
+  # Case 4: Categorical vs Categorical
+  else {
+    p <- df %>%
+      count(!!x, !!y) %>%
+      ggplot(aes(x = !!x, y = n, fill = !!y)) +
+      geom_col(position = "fill") +
+      labs(title = paste("Proportional Distribution of", var_y, "by", var_x), 
+           y = "Proportion")
+    
+    if (show_test) {
+      tbl <- table(df[[var_x]], df[[var_y]])
+      output$chi_sq <- chisq.test(tbl)
+    }
+  }
+  
+  # Show plot
+  print(p)
+  
+  # Optional summary table
+  if (show_table) {
+    output$table <- df %>%
+      group_by(!!x) %>%
+      summarise(count = n(), .groups = "drop")
+    print(output$table)
+  }
+  
+  return(output)
+}
+
+```
+
+```{r}
+# Bivariate Tests
+
+# Continuous vs Continuous
+#bivariate_analysis(data, "daily_utlization", "weekly_utilization")
+#bivariate_analysis(data, "daily_utlization", "total_reports_generated")
+
+# Categorical vs Continuous
+bivariate_analysis(data, "health_system_provider_id", "daily_utilization")
+
+# Categorical vs Categorical
+bivariate_analysis(data, "status", "order_date")
+bivariate_analysis(data, "health_system_provider_id", "status")
+
+```
+
+## Multi-variate Analysis Function
+
+```{r}
+# Mutli-variate Function - continuous
+library(Hmisc)    # for rcorr to get p-values
+library(ggplot2)
+library(reshape2)
+library(dplyr)
+
+correlation_heatmap_sig <- function(df, vars = NULL, method = "pearson") {
+  # Select numeric variables
+  if (is.null(vars)) {
+    df_num <- df %>% select(where(is.numeric))
+  } else {
+    df_num <- df %>% select(all_of(vars)) %>% select(where(is.numeric))
+  }
+  
+  # Compute correlation and p-values
+  cor_test <- Hmisc::rcorr(as.matrix(df_num), type = method)
+  cor_mat <- cor_test$r
+  p_mat <- cor_test$P
+  
+  # Melt correlation and p-values
+  cor_melt <- melt(cor_mat)
+  p_melt <- melt(p_mat)
+  colnames(cor_melt) <- c("Var1", "Var2", "Correlation")
+  colnames(p_melt) <- c("Var1", "Var2", "p_value")
+  
+  # Combine results
+  cor_data <- cor_melt %>%
+    left_join(p_melt, by = c("Var1","Var2")) %>%
+    mutate(
+      sig = case_when(
+        p_value < 0.001 ~ "***",
+        p_value < 0.01  ~ "**",
+        p_value < 0.05  ~ "*",
+        TRUE            ~ ""
+      )
+    )
+  
+  # Plot heatmap with significance stars
+  p <- ggplot(cor_data, aes(x = Var1, y = Var2, fill = Correlation)) +
+    geom_tile(color = "white") +
+    geom_text(aes(label = sig), color = "black", size = 4) +
+    scale_fill_gradient2(low = "red", mid = "white", high = "blue", midpoint = 0, limit = c(-1, 1)) +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1)) +
+    labs(title = paste("Correlation Heatmap with Significance (", method, ")", sep=""), fill = "r")
+  
+  print(p)
+  return(list(correlation_matrix = cor_mat, p_value_matrix = p_mat))
+}
+
+```
+
+## Patient Engagment Features
+
+```{r}
+
+# Setting study collection start and end-point
+start_date <- as.Date("2025-01-01")
+end_date <- as.Date("2025-07-23")
+
+# Compute site-level active users and activation rate
+site_stats <- data %>%
+  group_by(health_system_provider_id) %>%
+  summarise(
+    active_peers = sum(daily_utilization > 0, na.rm = TRUE),
+    site_activation_prop = mean(!is.na(enrollment_activation_date), na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Time-based engagement metrics
+data_time_metrics <- data %>%
+  left_join(site_stats, by = "health_system_provider_id") %>%
+  mutate(
+    # Define active status first
+    active_user = daily_utilization > 0,               # TRUE if any utilization
+    non_active_user = !active_user                     # Complement of active_user
+  ) %>%
+  
+  mutate(
+    # 1. Core timelines
+    time_to_activate_days = if_else(active_user, as.numeric(enrollment_activation_date - order_date), NA_real_), # Days to activate
+    time_since_last_login = if_else(active_user, as.numeric(end_date - last_login_date), NA_real_), # Days since last login
+    engagement_period_days = if_else(active_user, as.numeric(last_login_date - enrollment_activation_date), NA_real_),# Days engaged, testing variable; unsure if gaps exist
+    enrollment_period_days = if_else(active_user, as.numeric(end_date - enrollment_activation_date), NA_real_), # Total Days enrolled
+    dropoff_risk_days = time_since_last_login,  # Future variable to support engagement nudges
+    
+    # 2. Weekly equivalents
+    engagement_period_weeks = engagement_period_days / 7,
+    enrollment_period_weeks = enrollment_period_days / 7,
+    dropoff_risk_weeks = time_since_last_login / 7,
+    
+    # 3. Utilization & Engagement Rates
+    daily_utilization_rate = if_else(active_user, daily_utilization / enrollment_period_days, NA_real_),  # Average daily utilization standardized for total enrollment
+    weekly_utilization_rate = if_else(active_user, weekly_utilization / enrollment_period_weeks, NA_real_), # Average weekly utilization standardized for total enrollment
+    
+    # 4. Health Exam Engagement
+    time_since_last_exam = if_else(active_user, as.numeric(end_date - last_health_exam_date), NA_real_), # Days since last health exam
+    avg_total_health_exams_days = if_else(active_user, total_health_exam / enrollment_period_days, NA_real_), # Average total health exams standardized for total enrollment, days
+    avg_weekly_health_exams_week = if_else(active_user, weekly_health_exam / enrollment_period_weeks, NA_real_),  # Average weekly health exams standardized for total enrollment, weeks
+    
+    # 5. Reporting Engagement
+    reports_generated_enrollment = if_else(active_user, total_reports_generated / enrollment_period_days, NA_real_),  # Average reports generated standardized for total enrollment, days
+    reports_escalated_enrollment = if_else(active_user, total_reports_escalated_to_treating_physician / enrollment_period_days, NA_real_), # Average reports escalated standardized for total enrollment, days
+    escalation_rate = if_else(active_user, total_reports_escalated_to_treating_physician / total_reports_generated, NA_real_), # Escalation ratio
+    
+    # 6. Peer Group (Network effect)
+    active_peers = if_else(active_user, active_peers, NA_real_),  # Number of active patients at site
+    site_activation_prop = if_else(active_user, site_activation_prop, NA_real_),  # Site activation rate %
+  )
+
+# Select only numeric engagement metrics
+time_metric_vars <- c(
+  "time_to_activate_days",
+  "time_since_last_login",
+  "engagement_period_days",
+  "enrollment_period_days",
+  "dropoff_risk_days",
+  "engagement_period_weeks",
+  "enrollment_period_weeks",
+  "dropoff_risk_weeks",
+  "daily_utilization_rate",
+  "weekly_utilization_rate",
+  "time_since_last_exam",
+  "avg_total_health_exams_days",
+  "avg_weekly_health_exams_week",
+  "reports_generated_enrollment",
+  "reports_escalated_enrollment",
+  "escalation_rate",
+  "active_peers",
+  "site_activation_prop"
+)
+
+# Create a tidy summary table
+summary_table <- data_time_metrics %>%
+  filter(active_user) %>%
+  select(all_of(time_metric_vars)) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Value") %>%
+  group_by(Variable) %>%
+  summarise(
+    Count = sum(!is.na(Value)),
+    Missing = sum(is.na(Value)),
+    Mean = mean(Value, na.rm = TRUE),
+    Median = median(Value, na.rm = TRUE),
+    SD = sd(Value, na.rm = TRUE),
+    Min = min(Value, na.rm = TRUE),
+    Max = max(Value, na.rm = TRUE),
+    Q1 = quantile(Value, 0.25, na.rm = TRUE),
+    Q3 = quantile(Value, 0.75, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+print(summary_table)
+```
+
+## Demographic Engagement Features
+
+```{r}
+
+# Demographic Based Indicators
+
+# Create status feature
+data_status <- data %>%
+  mutate(
+    # 1. Activation flag: TRUE if activation date exists
+    activated_user = !is.na(enrollment_activation_date),
+    
+    # 2. Active flag: TRUE if any utilization
+    active_user = daily_utilization > 0, # Used above
+    
+    # 3. Combined status column
+    patient_status = case_when(
+      !activated_user ~ "Not Activated",
+      activated_user & !active_user ~ "Non-Active",
+      activated_user & active_user ~ "Active"
+    ),
+    # 4. Escalation flag: TRUE if active patient has > 0 report escalated - potential proxy for higher-risk
+    escalation_flag = active_user & (total_reports_escalated_to_treating_physician > 0)
+  )
+
+# health_system_provider_id
+plot_bar_series <- function(df, date_col, value_col, title, show_labels = TRUE, show_table = FALSE) {
+  p <- ggplot(df, aes(x = {{ date_col }}, y = {{ value_col }})) +
+    geom_col(fill = "steelblue") +
+    labs(title = title, x = "Patients", y = "Count") +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+  
+  # Add labels if requested
+  if (show_labels) {
+    p <- p + geom_text(aes(label = {{ value_col }}), vjust = -0.3, size = 3)
+  }
+  
+  # Print the plot
+  print(p)
+  
+  # Optionally return a nicely formatted summary table
+  if (show_table) {
+    return(
+      knitr::kable(
+        df %>% arrange(desc({{ value_col }})),
+        caption = paste("Summary Table:", title)
+      )
+    )
+  }
+}
+
+data %>%
+  count(health_system_provider_id) %>%
+  plot_bar_series(
+    health_system_provider_id,
+    n,
+    "Orders by Health System",
+    show_labels = TRUE,
+    show_table = TRUE
+  )
+
+data_status %>%
+  count(patient_status) %>%
+  plot_bar_series(
+    patient_status,
+    n,
+    "Patient Status",
+    show_labels = TRUE,
+    show_table = TRUE
+  )
+
+data_status %>%
+  filter(active_user) %>%
+  count(escalation_flag) %>%
+  plot_bar_series(
+    escalation_flag,
+    n,
+    "Patients with Escalated Reports",
+    show_labels = TRUE,
+    show_table = TRUE
+  )
+
+```
+
+
+```{r}
+correlation_heatmap_sig(data_time_metrics)
+```
+
+```{r}
+# # Heat map limited to specific variables of interest
+# correlation_heatmap_sig(data_time_metrics, vars = c(
+#   "time_to_activate_days",
+#   "time_since_last_login",
+#   "daily_utilization_rate",
+#   "weekly_utilization_rate",
+#   "engagement_period_days"
+# ))
+# 
+# # Heat map limited to specific variables of interest
+# correlation_heatmap_sig(data_time_metrics, vars = c(
+#   "time_to_activate_days", # Activation & Usage
+#   "daily_utilization_rate", # Activation & Usage
+#   "weekly_utilization_rate", # Activation & Usage
+#   "time_since_last_login", # Continued Engagement
+#   "time_since_last_exam",  # Continued Engagement
+#   "enrollment_period_days", # Continued Engagement
+#   "avg_weekly_health_exams_week", # Clinical Reporting Activity
+#   "reports_generated_enrollment",  # Clinical Reporting Activity
+#   "escalation_rate", # Clinical Reporting Activity
+#   "active_peers", # Site Related
+#   "site_activation_prop" # Site Related
+# ))
+# ```
+# ```{r}
+# # Multivariate - categorical
+# 
+# library(dplyr)
+# library(tidyr)
+# library(ggplot2)
+# 
+# plot_site_status_bars <- function(df, show_labels = TRUE, show_table = FALSE) {
+#   
+#   # 1. Compute patient status per site
+#   site_summary <- df %>%
+#     mutate(
+#       activated_user = !is.na(enrollment_activation_date),
+#       active_user = daily_utilization > 0,
+#       status = case_when(
+#         !activated_user ~ "Not Activated",
+#         activated_user & !active_user ~ "Activated / Non-Active",
+#         activated_user & active_user ~ "Activated / Active"
+#       )
+#     ) %>%
+#     group_by(health_system_provider_id, status) %>%
+#     summarise(patient_count = n(), .groups = "drop")
+#   
+#   # 2. Pivot to wide format
+#   site_table <- site_summary %>%
+#     tidyr::pivot_wider(
+#       names_from = status,
+#       values_from = patient_count,
+#       values_fill = 0
+#     )
+#   
+#   # 3. Add orders per site (row count as proxy for orders)
+#   orders_per_site <- df %>%
+#     group_by(health_system_provider_id) %>%
+#     summarise(Orders = n(), .groups = "drop")
+#   
+#   # 4. Merge and compute totals/percentages
+#   site_table <- site_table %>%
+#     left_join(orders_per_site, by = "health_system_provider_id") %>%
+#     mutate(
+#       Total = rowSums(across(where(is.numeric))),
+#       `Active %` = (`Activated / Active` / Total) * 100,
+#       `Non-Active %` = (`Activated / Non-Active` / Total) * 100,
+#       `Not Activated %` = (`Not Activated` / Total) * 100
+#     ) %>%
+#     arrange(desc(Orders)) %>%
+#     select(
+#       health_system_provider_id,
+#       Orders,
+#       `Activated / Active`,
+#       `Activated / Non-Active`,
+#       `Not Activated`,
+#       Total,
+#       `Active %`,
+#       `Non-Active %`,
+#       `Not Activated %`
+#     )
+#   
+#   # 5. Compute weighted TOTAL row
+#   total_row <- site_table %>%
+#     summarise(
+#       health_system_provider_id = "Total",
+#       Orders = sum(Orders),
+#       `Activated / Active` = sum(`Activated / Active`),
+#       `Activated / Non-Active` = sum(`Activated / Non-Active`),
+#       `Not Activated` = sum(`Not Activated`),
+#       Total = sum(Total)
+#     ) %>%
+#     mutate(
+#       `Active %` = (`Activated / Active` / Total) * 100,
+#       `Non-Active %` = (`Activated / Non-Active` / Total) * 100,
+#       `Not Activated %` = (`Not Activated` / Total) * 100
+#     )
+#   
+#   # 6. Bind total row
+#   site_table <- bind_rows(site_table, total_row)
+#   
+#   # 7. Reorder factor levels for plots (so bars match table order)
+#   site_summary <- site_summary %>%
+#     mutate(health_system_provider_id = factor(
+#       health_system_provider_id,
+#       levels = site_table$health_system_provider_id[site_table$health_system_provider_id != "Total"]
+#     ))
+#   
+#   # 8. Stacked bar chart (counts)
+#   p1 <- ggplot(site_summary, aes(x = health_system_provider_id, y = patient_count, fill = status)) +
+#     geom_bar(stat = "identity") +
+#     labs(title = "Patient Status by Site", x = "Site", y = "Number of Patients", fill = "Status") +
+#     theme_minimal() +
+#     theme(axis.text.x = element_text(angle = 45, hjust = 1))
+#   
+#   if (show_labels) {
+#     p1 <- p1 + geom_text(aes(label = patient_count), position = position_stack(vjust = 0.5), size = 3)
+#   }
+#   
+#   # 9. 100% stacked bar chart (proportions)
+#   p2 <- ggplot(site_summary, aes(x = health_system_provider_id, y = patient_count, fill = status)) +
+#     geom_bar(stat = "identity", position = "fill") +
+#     scale_y_continuous(labels = scales::percent) +
+#     labs(title = "Patient Status Proportion by Site", x = "Site", y = "Proportion", fill = "Status") +
+#     theme_minimal() +
+#     theme(axis.text.x = element_text(angle = 45, hjust = 1))
+#   
+#   # 10. Show plots
+#   print(p1)
+#   print(p2)
+#   
+#   # 11. Return table if requested
+#   if (show_table) return(site_table)
+# }
+# 
+# 
+# 
+# 
+# plot_site_status_bars(data_status, show_labels = TRUE, show_table = TRUE)
+
+```
+## Feature Selection
+
+```{r}
+# library(dplyr)
+# library(tidyr)
+# 
+# # Create dataset of active users with chosen features
+# engagement_features <- data_time_metrics %>%
+#   filter(active_user) %>%
+#   select(
+#     patient_id,
+#     time_to_activate_days, # Activation & Usage
+#     daily_utilization_rate, # Activation & Usage
+#     weekly_utilization_rate, # Activation & Usage
+#     time_since_last_login, # Continued Engagement
+#     
+#     enrollment_period_days, # Continued Engagement
+#     avg_weekly_health_exams_week, # Clinical Reporting Activity
+#     escalation_rate, # Clinical Reporting Activity; MOVE TO RISK COMPOSTIE SCORE?
+#     
+#     active_peers, # Site Related
+#     site_activation_prop, # Site Related
+#     health_system_provider_id # Site, will use for later analysis
+#   )
+# 
+# # Remove rows with too many NAs (optional threshold: >50% missing)
+# engagement_features <- engagement_features %>%
+#   filter(rowMeans(is.na(.)) <= 0.5)
+# 
+# # Replace remaining NA with column medians
+# numeric_cols <- sapply(engagement_features, is.numeric)
+# 
+# engagement_features[numeric_cols] <- lapply(
+#   engagement_features[numeric_cols],
+#   function(x) { x[is.na(x)] <- median(x, na.rm = TRUE); x }
+# )
+# 
+# # install.packages("caret")
+# library(caret)
+# 
+# # Keep only numeric features for correlation check
+# num_features <- engagement_features %>%
+#   select(-patient_id, -health_system_provider_id)
+# 
+# # Compute correlation matrix and remove highly correlated features (>0.85)
+# high_corr <- findCorrelation(cor(num_features), cutoff = 0.85)
+# reduced_features <- num_features[ , -high_corr]
+# 
+# cat("Selected features for clustering:\n")
+# print(names(reduced_features))
+
+
+```
+
+## Active Patient Segments
+
+```{r}
+# # Clustering Analysis - Segments
+# 
+# # Scale features for clsutering
+# scaled_features <- scale(reduced_features)
+# 
+# # Optimal number of clusters
+# library(factoextra)
+# 
+# fviz_nbclust(scaled_features, kmeans, method = "wss") +
+#   labs(title = "Elbow Method for Optimal K")
+# 
+# fviz_nbclust(scaled_features, kmeans, method = "silhouette") +
+#   labs(title = "Silhouette Method for Optimal K")
+
+```
+
+```{r}
+# # Reduce to the top components that explain 90–95% variance
+# pca <- prcomp(scaled_features, center = TRUE, scale. = TRUE)
+# summary(pca)  # Look at variance explained
+# 
+# # Keep first N components covering ~90% variance
+# pca_features <- pca$x[, 1:which(cumsum(pca$sdev^2 / sum(pca$sdev^2)) > 0.9)[1]]
+```
+### Todo test alternative analysis with pca_features - remove escalation, active peers, site_activation
+
+```{r}
+# # K-means clustering
+# set.seed(123)
+# 
+# # Use k-means clustering
+# k_clusters <- 3  # Adjust as needed
+# km <- kmeans(scaled_features, centers = k_clusters, nstart = 25)
+# 
+# # Add cluster labels to your dataset
+# engagement_clustered <- engagement_features %>%
+#   select(patient_id, health_system_provider_id) %>%   # Keep IDs
+#   bind_cols(as.data.frame(scaled_features)) %>%       # Add scaled features
+#   mutate(
+#     cluster = km$cluster,                             # K-means cluster
+#     Engagement_Score = engagement_score               # Add score
+#   )
+# 
+# head(engagement_clustered)
+# 
+# # Visualize clusters
+# fviz_cluster(km, data = scaled_features,
+#              geom = "point",
+#              ellipse.type = "norm",
+#              main = "Active User Segments (K-means)")
+# 
+# cluster_summary <- engagement_clustered %>%
+#   group_by(cluster) %>%
+#   summarise(across(where(is.numeric) & !matches("patient_id|cluster"), mean, na.rm = TRUE), 
+#             .groups = "drop")
+# 
+# print(cluster_summary)
+```
+### Engagement Clusters
+```{r}
+# 
+# # Cleaning up clusters
+# library(ggplot2)
+# library(factoextra)
+# library(dplyr)
+# 
+# # Assume `km` is your kmeans result and `scaled_features` is your scaled data frame
+# # `engagement_clustered` already has `cluster` column
+# 
+# # 1. Compute PCA for visualization
+# pca_res <- prcomp(scaled_features, center = TRUE, scale. = TRUE)
+# pca_data <- as.data.frame(pca_res$x[, 1:2])  # First 2 PCs
+# colnames(pca_data) <- c("Dim1", "Dim2")
+# 
+# # Add cluster labels
+# pca_data$cluster <- factor(engagement_clustered$cluster)
+# 
+# # 2. Add cluster labels for interpretation
+# cluster_labels <- c("Steady Engagers", "Short-Term Users", "Dormant Patients")
+# pca_data$cluster_label <- cluster_labels[as.numeric(pca_data$cluster)]
+# 
+# # 3. Compute centroids for labeling
+# centroids <- pca_data %>%
+#   group_by(cluster_label) %>%
+#   summarise(Dim1 = mean(Dim1), Dim2 = mean(Dim2), .groups = "drop")
+# 
+# # 4. Plot with ggplot2
+# ggplot(pca_data, aes(x = Dim1, y = Dim2, color = cluster_label, shape = cluster_label)) +
+#   geom_point(size = 3, alpha = 0.8) +
+#   stat_ellipse(type = "norm", linetype = 2) +
+#   geom_point(data = centroids, aes(x = Dim1, y = Dim2), color = "black", size = 5, shape = 8) +
+#   geom_text(data = centroids, aes(label = cluster_label), 
+#             vjust = -1.2, color = "black", fontface = "bold") +
+#   labs(
+#     title = "Active Patient Segments (K-means)",
+#     subtitle = "Clusters with Engagement Profiles",
+#     x = paste0("Dim1 (", round(summary(pca_res)$importance[2,1]*100, 1), "%)"),
+#     y = paste0("Dim2 (", round(summary(pca_res)$importance[2,2]*100, 1), "%)"),
+#     color = "Segment",
+#     shape = "Segment"
+#   ) +
+#   theme_minimal() +
+#   theme(legend.position = "bottom")
+
+```
+## Engagement Composite Score
+```{r}
+# library(dplyr)
+# library(ggplot2)
+# library(FactoMineR)
+# library(factoextra)
+# 
+# # Compute Engagement Score
+# scaled_features_df <- as.data.frame(scaled_features)
+# 
+# # Define positive & negative engagement features
+# positive_features <- c("daily_utilization_rate", "enrollment_period_days", 
+#                        "escalation_rate", "active_peers", "site_activation_prop")
+# negative_features <- c("time_to_activate_days", "time_since_last_login")
+# 
+# # Engagement Score = mean of positives - mean of negatives
+# engagement_score <- rowMeans(scaled_features_df[positive_features]) -
+#                     rowMeans(scaled_features_df[negative_features])
+# 
+# # Attach to clustered dataset
+# engagement_clustered <- engagement_clustered %>%
+#   mutate(
+#     Engagement_Score = engagement_score,
+#     cluster_label = paste0("Cluster ", cluster)
+#   )
+# 
+# # PCA for visualization
+# pca_res <- prcomp(scaled_features_df, scale. = FALSE)
+# pca_data <- as.data.frame(pca_res$x[, 1:2]) %>%
+#   rename(Dim1 = PC1, Dim2 = PC2) %>%
+#   mutate(cluster_label = engagement_clustered$cluster_label)
+# 
+# # Compute cluster centroids in PCA space
+# centroids <- pca_data %>%
+#   group_by(cluster_label) %>%
+#   summarise(
+#     Dim1 = mean(Dim1),
+#     Dim2 = mean(Dim2),
+#     .groups = "drop"
+#   )
+# 
+# # Cluster-level engagement scores
+# cluster_scores <- engagement_clustered %>%
+#   group_by(cluster_label) %>%
+#   summarise(Engagement_Score = round(mean(Engagement_Score), 2), .groups = "drop")
+# 
+# # Merge scores with centroids
+# centroids <- centroids %>%
+#   left_join(cluster_scores, by = "cluster_label") %>%
+#   mutate(label = paste0(cluster_label, "\nScore: ", Engagement_Score))
+# 
+# # Visualization with ggplot2
+# ggplot(pca_data, aes(x = Dim1, y = Dim2, color = cluster_label, shape = cluster_label)) +
+#   geom_point(size = 3, alpha = 0.8) +
+#   stat_ellipse(type = "norm", linetype = 2) +
+#   geom_point(data = centroids, aes(x = Dim1, y = Dim2), color = "black", size = 5, shape = 8) +
+#   geom_text(data = centroids, aes(label = label), 
+#             vjust = -1.2, color = "black", fontface = "bold") +
+#   labs(
+#     title = "Active Patient Segments (K-means)",
+#     subtitle = "Clusters with Engagement Scores",
+#     x = paste0("Dim1 (", round(summary(pca_res)$importance[2,1]*100, 1), "%)"),
+#     y = paste0("Dim2 (", round(summary(pca_res)$importance[2,2]*100, 1), "%)"),
+#     color = "Segment",
+#     shape = "Segment"
+#   ) +
+#   theme_minimal() +
+#   theme(legend.position = "bottom")
+
+```
+
+```{r}
+# # Patients by Engagement Profiles
+# 
+# # Count patients per cluster
+# cluster_counts <- engagement_clustered %>%
+#   group_by(cluster_label) %>%
+#   summarise(
+#     Patients = n(),
+#     .groups = "drop"
+#   )
+# 
+# print(cluster_counts)
+# 
+# # Count patients per site & cluster
+# site_cluster_counts <- engagement_clustered %>%
+#   group_by(health_system_provider_id, cluster_label) %>%
+#   summarise(
+#     Patients = n(),
+#     .groups = "drop"
+#   )
+# 
+# print(site_cluster_counts)
+# 
+# # Pivot to wide format for site-by-cluster table
+# library(tidyr)
+# 
+# site_cluster_table <- site_cluster_counts %>%
+#   pivot_wider(
+#     names_from = cluster_label,
+#     values_from = Patients,
+#     values_fill = 0
+#   )
+# 
+# print(site_cluster_table)
+# 
+# # Add Engagement Score Summary per Site
+# site_cluster_summary <- engagement_clustered %>%
+#   group_by(health_system_provider_id, cluster_label) %>%
+#   summarise(
+#     Patients = n(),
+#     Avg_Engagement = round(mean(Engagement_Score, na.rm = TRUE), 2),
+#     .groups = "drop"
+#   )
+# 
+# print(site_cluster_summary)
+# 
+
+```
+
+## Sankey + Engagement
+
+```{r}
+
+# library(dplyr)
+# library(networkD3)
+# 
+# #  Prepare Node Labels
+# nodes <- data.frame(name = c(
+#   "Ordered",               # 0
+#   "Activated",             # 1
+#   "Not Activated",         # 2
+#   "Active Users",          # 3
+#   "Non-Active Users",      # 4
+#   "Steady Engagers",       # 5
+#   "Short-term Users",      # 6
+#   "Dormant Patients"       # 7
+# ))
+# 
+# #  Compute Counts
+# total_orders <- nrow(data)
+# activated <- sum(!is.na(data$enrollment_activation_date))
+# not_activated <- total_orders - activated
+# active_users <- sum(data$daily_utilization > 0, na.rm = TRUE)
+# non_active_users <- sum(!is.na(data$enrollment_activation_date) & data$daily_utilization == 0, na.rm = TRUE)
+# 
+# #  Map Clusters to Engagement Profiles
+# engagement_clustered <- engagement_clustered %>%
+#   mutate(profile = case_when(
+#     cluster == 1 ~ "Steady Engagers",
+#     cluster == 2 ~ "Short-term Users",
+#     cluster == 3 ~ "Dormant Patients",
+#     TRUE ~ "Other"
+#   ))
+# 
+# # Count patients per profile
+# profile_counts <- engagement_clustered %>%
+#   group_by(profile) %>%
+#   summarise(Patients = n(), .groups = "drop")
+# 
+# print(profile_counts)
+# 
+# #  Build Links Data Frame
+# links <- data.frame(
+#   source = c(
+#     0, 0,     # Ordered → Activated / Not Activated
+#     1, 1,     # Activated → Active / Non-Active
+#     3, 3, 3   # Active Users → 3 profiles
+#   ),
+#   target = c(
+#     1, 2,
+#     3, 4,
+#     5, 6, 7
+#   ),
+#   value = c(
+#     activated,
+#     not_activated,
+#     active_users,
+#     non_active_users,
+#     profile_counts$Patients[profile_counts$profile == "Steady Engagers"],
+#     profile_counts$Patients[profile_counts$profile == "Short-term Users"],
+#     profile_counts$Patients[profile_counts$profile == "Dormant Patients"]
+#   )
+# )
+# 
+# #  Optional: Color Nodes by Category
+# node_colors <- c(
+#   "#1f77b4", # Ordered
+#   "#2ca02c", # Activated
+#   "#ff7f0e", # Not Activated
+#   "#9467bd", # Active Users
+#   "#d62728", # Non-Active Users
+#   "#17becf", # Steady Engagers
+#   "#bcbd22", # Short-term Users
+#   "#7f7f7f"  # Dormant Patients
+# )
+# 
+# #  Draw Sankey Diagram
+# sankey <- sankeyNetwork(
+#   Links = links,
+#   Nodes = nodes,
+#   Source = "source",
+#   Target = "target",
+#   Value = "value",
+#   NodeID = "name",
+#   fontSize = 14,
+#   nodeWidth = 30,
+#   colourScale = JS(paste0(
+#     'd3.scaleOrdinal().domain(["', paste(nodes$name, collapse = '","'), 
+#     '"]).range(["', paste(node_colors, collapse = '","'), '"])'
+#   ))
+# )
+# 
+# sankey
+
+
+```
+
+### Patient Visulization with Engagment
+
+```{r}
+# library(dplyr)
+# library(ggplot2)
+# library(lubridate)
+# 
+# # Ensure all date columns in engagement_clustered and data are Dates
+# data <- data %>%
+#   mutate(
+#     order_date = as.Date(order_date),
+#     enrollment_activation_date = as.Date(enrollment_activation_date),
+#     last_health_exam_date = as.Date(last_health_exam_date),
+#     last_login_date = as.Date(last_login_date)
+#   )
+# 
+# engagement_clustered <- engagement_clustered %>%
+#   left_join(
+#     data %>%
+#       select(patient_id, order_date, enrollment_activation_date,
+#              last_health_exam_date, last_login_date),
+#     by = "patient_id"
+#   ) %>%
+#   mutate(
+#     profile = case_when(
+#       cluster == 1 ~ "Steady Engagers",
+#       cluster == 2 ~ "Short-term Users",
+#       cluster == 3 ~ "Dormant Patients"
+#     )
+#   )
+# 
+# # Define a default end date for non-activated patients
+# default_end_date <- as.Date("2025-07-23")
+# 
+# # Prepare Gantt data
+# gantt_data <- engagement_clustered %>%
+#   select(patient_id, health_system_provider_id, order_date,
+#          activated_date = enrollment_activation_date,
+#          last_health_exam_date, last_login_date, profile) %>%
+#   mutate(
+#     start_date = as.Date(order_date),
+#     activated_date = as.Date(activated_date),
+#     last_health_exam_date = as.Date(last_health_exam_date),
+#     last_login_date = as.Date(last_login_date),
+#     activated = !is.na(activated_date),
+#     end_date = if_else(activated, last_login_date, default_end_date),
+#     color_group = case_when(
+#       !activated ~ "Not Activated",
+#       activated & profile == "Steady Engagers" ~ "Steady Engagers",
+#       activated & profile == "Short-term Users" ~ "Short-term Users",
+#       activated & profile == "Dormant Patients" ~ "Dormant Patients",
+#       TRUE ~ "Non-Active User"
+#     )
+#   )
+# 
+# # Determine date range
+# min_date <- min(gantt_data$start_date, na.rm = TRUE)
+# max_date <- max(gantt_data$end_date, na.rm = TRUE)
+# 
+# # Weekend shading
+# all_dates <- seq.Date(from = min_date, to = max_date, by = "day")
+# weekends <- data.frame(
+#   date = all_dates,
+#   is_weekend = wday(all_dates) %in% c(1, 7)
+# )
+# 
+# weekend_bands <- weekends %>%
+#   mutate(group = cumsum(c(TRUE, diff(is_weekend) != 0))) %>%
+#   group_by(group) %>%
+#   summarise(
+#     start = as.Date(min(date)),
+#     end = as.Date(max(date)),
+#     is_weekend = first(is_weekend),
+#     .groups = "drop"
+#   ) %>%
+#   filter(is_weekend)
+# 
+# # Create y-axis order grouped by site
+# gantt_data <- gantt_data %>%
+#   arrange(health_system_provider_id, patient_id) %>%
+#   mutate(y_order = row_number())
+# 
+# # Colors
+# color_palette <- c(
+#   "Not Activated" = "red",
+#   "Non-Active User" = "yellow",
+#   "Steady Engagers" = "green",
+#   "Short-term Users" = "blue",
+#   "Dormant Patients" = "purple"
+# )
+# 
+# # Plot Gantt chart
+# ggplot() +
+#   # Shade weekends
+#   geom_rect(
+#     data = weekend_bands,
+#     aes(xmin = start, xmax = end, ymin = -Inf, ymax = Inf),
+#     fill = "grey90", alpha = 0.5, inherit.aes = FALSE
+#   ) +
+#   # Dotted lines (Not Activated) or until Activation
+#   geom_segment(
+#     data = gantt_data,
+#     aes(
+#       x = start_date,
+#       xend = if_else(activated, activated_date, end_date),
+#       y = y_order,
+#       yend = y_order,
+#       color = color_group
+#     ),
+#     linetype = "dotted"
+#   ) +
+#   # Solid lines from activation to last login/end
+#   geom_segment(
+#     data = gantt_data %>% filter(activated),
+#     aes(
+#       x = activated_date,
+#       xend = end_date,
+#       y = y_order,
+#       yend = y_order,
+#       color = color_group
+#     ),
+#     size = 1
+#   ) +
+#   # Mark order date
+#   geom_point(
+#     data = gantt_data,
+#     aes(x = start_date, y = y_order, shape = "Order Date"),
+#     size = 2
+#   ) +
+#   # Mark last health exam
+#   geom_point(
+#     data = gantt_data %>% filter(!is.na(last_health_exam_date)),
+#     aes(x = last_health_exam_date, y = y_order, shape = "Last Health Exam"),
+#     size = 2
+#   ) +
+#   scale_color_manual(values = color_palette) +
+#   scale_shape_manual(
+#     name = "Event Markers",
+#     values = c("Order Date" = 16, "Last Health Exam" = 17)
+#   ) +
+#   labs(
+#     title = "Patient Engagement Gantt Chart",
+#     x = "Date",
+#     y = "Patients (Grouped by Site)",
+#     color = "Engagement Profile",
+#     shape = "Event"
+#   ) +
+#   theme_minimal(base_size = 14) +
+#   theme(
+#     panel.grid.major.y = element_blank(),
+#     panel.grid.minor = element_blank(),
+#     plot.margin = margin(10, 50, 10, 10)
+#   ) +
+#   facet_grid(rows = vars(health_system_provider_id), scales = "free_y", space = "free_y")
+
+```
+
+```{r}
+# library(dplyr)
+# library(lubridate)
+# library(plotly)
+# library(htmlwidgets)
+# 
+# # --- Helper: Find first matching column name ---
+# find_col <- function(df, options) {
+#   match <- options[options %in% colnames(df)]
+#   if (length(match) == 0) return(NA_character_) else return(match[1])
+# }
+# 
+# # --- Identify column names dynamically ---
+# patient_col <- find_col(data, c("patient_id", "PatientID", "id"))
+# order_col <- find_col(data, c("order_date", "OrderDate"))
+# activation_col <- find_col(data, c("enrollment_activation_date", "activated_date", "activation_date"))
+# exam_col <- find_col(data, c("last_health_exam_date", "last_exam", "exam_date"))
+# login_col <- find_col(data, c("last_login_date", "login_date"))
+# site_col <- find_col(data, c("health_system_provider_id", "site_id", "site"))
+# 
+# # --- Perform left join with dynamic columns ---
+# join_cols <- c(patient_col, order_col, activation_col, exam_col, login_col, site_col)
+# join_cols <- join_cols[!is.na(join_cols)]  # remove missing
+# 
+# engagement_clustered <- engagement_clustered %>%
+#   left_join(
+#     data %>% select(all_of(join_cols)),
+#     by = setNames(patient_col, "patient_id")
+#   )
+# 
+# # --- Rename dynamically for consistency ---
+# gantt_data <- engagement_clustered %>%
+#   rename(
+#     order_date = all_of(order_col),
+#     enrollment_activation_date = all_of(activation_col),
+#     last_health_exam_date = all_of(exam_col),
+#     last_login_date = all_of(login_col),
+#     health_system_provider_id = all_of(site_col)
+#   ) %>%
+#   mutate(
+#     order_date = as.Date(order_date),
+#     enrollment_activation_date = as.Date(enrollment_activation_date),
+#     last_health_exam_date = as.Date(last_health_exam_date),
+#     last_login_date = as.Date(last_login_date),
+#     activated = !is.na(enrollment_activation_date),
+#     profile = case_when(
+#       cluster == 1 ~ "Steady Engagers",
+#       cluster == 2 ~ "Short-term Users",
+#       cluster == 3 ~ "Dormant Patients",
+#       TRUE ~ "Non-Active User"
+#     ),
+#     profile_color = case_when(
+#       !activated ~ "Not Activated",
+#       profile == "Steady Engagers" ~ "Steady Engagers",
+#       profile == "Short-term Users" ~ "Short-term Users",
+#       profile == "Dormant Patients" ~ "Dormant Patients",
+#       TRUE ~ "Non-Active User"
+#     ),
+#     start_date = order_date,
+#     change_date = if_else(activated, enrollment_activation_date, order_date + 7),
+#     end_date = if_else(activated & !is.na(last_login_date), last_login_date, order_date + 7),
+#     last_exam = last_health_exam_date
+#   ) %>%
+#   arrange(health_system_provider_id, patient_id) %>%
+#   mutate(y = row_number())
+# 
+# # --- Create Plotly Gantt chart ---
+# fig <- plot_ly()
+# 
+# # Dotted line: Pre-Activation
+# fig <- fig %>%
+#   add_segments(
+#     data = gantt_data,
+#     x = ~start_date, xend = ~change_date,
+#     y = ~y, yend = ~y,
+#     color = ~profile_color,
+#     colors = c(
+#       "Not Activated" = "red",
+#       "Non-Active User" = "yellow",
+#       "Steady Engagers" = "green",
+#       "Short-term Users" = "blue",
+#       "Dormant Patients" = "purple"
+#     ),
+#     line = list(dash = "dot"),
+#     showlegend = TRUE,
+#     name = "Pre-Activation"
+#   )
+# 
+# # Solid line: Post-Activation
+# fig <- fig %>%
+#   add_segments(
+#     data = gantt_data %>% filter(activated),
+#     x = ~change_date, xend = ~end_date,
+#     y = ~y, yend = ~y,
+#     color = ~profile_color,
+#     colors = c(
+#       "Not Activated" = "red",
+#       "Non-Active User" = "yellow",
+#       "Steady Engagers" = "green",
+#       "Short-term Users" = "blue",
+#       "Dormant Patients" = "purple"
+#     ),
+#     line = list(width = 3),
+#     showlegend = FALSE
+#   )
+# 
+# # Add markers for events
+# fig <- fig %>%
+#   add_markers(data = gantt_data,
+#               x = ~start_date, y = ~y,
+#               symbol = I("circle"),
+#               marker = list(size = 6, color = "black"),
+#               name = "Order") %>%
+#   add_markers(data = gantt_data %>% filter(activated),
+#               x = ~change_date, y = ~y,
+#               symbol = I("diamond"),
+#               marker = list(size = 8, color = "black"),
+#               name = "Activation") %>%
+#   add_markers(data = gantt_data %>% filter(!is.na(last_exam)),
+#               x = ~last_exam, y = ~y,
+#               symbol = I("x"),
+#               marker = list(size = 8, color = "orange"),
+#               name = "Last Health Exam")
+# 
+# # --- Layout ---
+# fig <- fig %>%
+#   layout(
+#     title = "Interactive Patient Engagement Gantt Chart",
+#     xaxis = list(title = "Date"),
+#     yaxis = list(title = "Patients (Grouped by Site)",
+#                  showticklabels = FALSE),
+#     legend = list(orientation = 'h', y = -0.2),
+#     height = 1200,
+#     width = 1600
+#   )
+# 
+# # --- Add site filter ---
+# if (!all(is.na(gantt_data$health_system_provider_id))) {
+#   site_levels <- unique(gantt_data$health_system_provider_id)
+#   buttons <- lapply(c("All Sites", as.character(site_levels)), function(site) {
+#     list(
+#       method = "restyle",
+#       args = list("transforms[0].value", if (site == "All Sites") NULL else site),
+#       label = site
+#     )
+#   })
+#   
+#   fig <- fig %>%
+#     layout(
+#       updatemenus = list(list(
+#         type = "dropdown",
+#         active = -1,
+#         buttons = buttons
+#       )),
+#       transforms = list(
+#         list(type = 'filter', target = gantt_data$health_system_provider_id, operation = '=', value = NULL)
+#       )
+#     )
+# }
+# 
+# # --- Save as HTML ---
+# saveWidget(fig, "Patient_Engagement_Gantt.html", selfcontained = TRUE)
+# 
+
+```
+
+
+
+## Rethinking Scores - Engagement & Operational + Clinical Risk
+
+```{r}
+
+# Engagement Score
+# [1] "time_to_activate_days"  "daily_utilization_rate" "time_since_last_login"  "enrollment_period_days" "weekly_utilization_rate" "enrollment_activation_date"
+# diff_last_login_exam (signal if users login but dont take a exam), diff_util_exam_week, diff_util_exam_total
+# 
+# Clinical Risk Score
+# avg_weekly_health_exams_week
+# escalation_rate
+# missing_health_exams = should have at least 1 per week; use enrollment_period_weeks, total_health_exam, weekly_health_exam to calculate?
+# time_since_last_health_exam, reports_per_exams, escalations_per_exams
+# 
+# Operational Risk Score
+# Site activation proportion or peer activity (low peer activity can increase risk indirectly)
+# active_peers, site_activation, site_escalation_rate, avg_site_dropoff (site time_since_last_login), avg_enrollment_period_days, avg_time_to_activate_days
+
+# Engagement Score - engage_feat
+## time_to_activate_days (lower is better), daily_utilization_rate (higher is better), weekly_utilization_rate (higher is better), time_since_last_login (lower is better), enrollment_period_days (longer enrolled = potentially better engagement), diff_last_login_exam (signal if logging in without completing exams), diff_util_exam_week (gap between usage vs exam completion rate), diff_util_exam_total (long-term engagement vs actual reporting)
+
+# Clinical Risk Score - clinic_feat
+## avg_weekly_health_exams_week (low = higher risk), escalation_rate (high = higher risk), missing_health_exams (derived feature, e.g., expected vs actual exams) Formula: expected_exams = enrollment_period_weeks * 1 (1 per week expected), missing_health_exams = expected_exams - total_health_exam, time_since_last_health_exam (high = higher risk), reports_per_exams (low = poor engagement or low clinical signal), escalations_per_exams (high = instability or acute risk)
+
+# Operational Risk Score - op_feat
+##  active_peers (low peer engagement = higher operational risk), site_activation_prop (low = slower adoption at site level), site_escalation_rate (high = potential operational pressure), avg_site_dropoff (avg time since last login across site), avg_enrollment_period_days (short = unstable site cohort), avg_time_to_activate_days (high = slow onboarding pipeline)
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# Study Date Range
+start_date <- as.Date("2025-01-01")
+end_date <- as.Date("2025-07-23")
+
+# Site-Level Aggregates
+features_site <- data %>%
+  group_by(health_system_provider_id) %>%
+  summarise(
+    site_total_orders = n(),
+    site_activated_patients = sum(!is.na(enrollment_activation_date), na.rm = TRUE),
+    site_active_patients = sum(daily_utilization > 0, na.rm = TRUE),
+    site_exams = sum(total_health_exam, na.rm = TRUE),
+    site_reports_generated = sum(total_reports_generated, na.rm = TRUE),
+    site_reports_escalated = sum(total_reports_escalated_to_treating_physician, na.rm = TRUE),
+    avg_site_dropoff = mean(as.numeric(end_date - last_login_date), na.rm = TRUE),
+    avg_enrollment_period_days = mean(as.numeric(end_date - enrollment_activation_date), na.rm = TRUE),
+    avg_time_to_activate_days = mean(as.numeric(enrollment_activation_date - order_date), na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    site_activation_prop = site_activated_patients / site_total_orders,
+    site_active_prop = site_active_patients / site_total_orders,
+    site_reports_pop = site_reports_generated / pmax(site_active_patients, 1),
+    site_reports_exams_ratio = site_reports_generated / pmax(site_exams, 1),
+    site_escalations_pop = site_reports_escalated / pmax(site_active_patients, 1),
+    site_escalation_rate = site_reports_escalated / pmax(site_reports_generated, 1)
+  )
+
+print(features_site)
+
+# Patient-Level Features
+features_pt <- data %>%
+  left_join(features_site, by = "health_system_provider_id") %>%
+  mutate(
+    # Periods
+    enrollment_period_days = as.numeric(end_date - enrollment_activation_date),
+    enrollment_period_weeks = enrollment_period_days / 7,
+    engagement_period_days = as.numeric(last_login_date - enrollment_activation_date),
+    
+    # Engagement Metrics
+    time_to_activate_days = as.numeric(enrollment_activation_date - order_date),
+    time_since_last_login = as.numeric(end_date - last_login_date),
+    daily_utilization_rate = daily_utilization / pmax(enrollment_period_days, 1),
+    weekly_utilization_rate = weekly_utilization / pmax(enrollment_period_weeks, 1),
+    reports_per_utilization = total_reports_generated / pmax(daily_utilization, 1),
+    escalations_per_utilization = total_reports_escalated_to_treating_physician / pmax(daily_utilization, 1),
+    diff_last_login_exam = as.numeric(last_login_date - last_health_exam_date),
+    diff_util_exam_week = weekly_utilization - weekly_health_exam,
+    diff_util_exam_total = daily_utilization - total_health_exam,
+    engagement_period_ratio = engagement_period_days / pmax(enrollment_period_days, 1),
+    
+    # Clinical Risk Features
+    time_since_last_health_exam = as.numeric(end_date - last_health_exam_date),
+    prop_health_exams_week = weekly_health_exam / pmax(enrollment_period_weeks, 1),
+    missing_health_exams = pmax(enrollment_period_weeks * 1 - weekly_health_exam, 0),
+    multiple_exams_week = pmax(weekly_health_exam / pmax(enrollment_period_weeks, 1) - 1, 0),
+    reports_per_exams = total_reports_generated / pmax(total_health_exam, 1),
+    escalations_per_exams = total_reports_escalated_to_treating_physician / pmax(total_health_exam, 1),
+    escalation_rate = total_reports_escalated_to_treating_physician / pmax(total_reports_generated, 1),
+    
+    # Operational (relative to site)
+    rel_time_to_activate_ratio = ifelse(avg_time_to_activate_days == 0 | is.na(avg_time_to_activate_days), 0,
+                                        time_to_activate_days / avg_time_to_activate_days),
+    rel_reports_exam_ratio = ifelse(site_reports_exams_ratio == 0 | is.na(site_reports_exams_ratio), 0,
+                                    reports_per_exams / site_reports_exams_ratio),
+    rel_escalation_rate = ifelse(site_escalation_rate == 0 | is.na(site_escalation_rate), 0,
+                                 escalation_rate / site_escalation_rate)
+  )
+
+# Site Benchmarks
+features_site_benchmarks <- features_pt %>%
+  group_by(health_system_provider_id) %>%
+  summarise(
+    site_active_util_rate = mean(daily_utilization_rate > 0, na.rm = TRUE),
+    site_active_prop_weekly_exams = mean(prop_health_exams_week > 0, na.rm = TRUE),
+    site_total_util_rate = mean(daily_utilization_rate, na.rm = TRUE),
+    site_total_prop_weekly_exams = mean(prop_health_exams_week, na.rm = TRUE),
+    site_engagement_ratio = mean(engagement_period_ratio, na.rm = TRUE),
+    site_risk = first(site_escalation_rate) * (1 - first(site_activation_prop)),
+    .groups = "drop"
+  )
+
+# Keep health_system_provider_id separately
+health_system_provider_id <- features_site$health_system_provider_id
+
+# Merge final site-level features (without IDs for modeling)
+features_site_var <- features_site %>%
+  left_join(features_site_benchmarks, by = "health_system_provider_id") %>%
+  select(-health_system_provider_id)
+
+# Merge benchmarks into patient-level features
+features_pt <- features_pt %>%
+  left_join(features_site_benchmarks, by = "health_system_provider_id")
+
+# Merge benchmarks into site-level features
+features_site <- features_site %>%
+  left_join(features_site_benchmarks, by = "health_system_provider_id")
+
+# Summary Table
+features_pt_vars <- c(
+  # Engagement
+  "time_to_activate_days", "time_since_last_login", "daily_utilization_rate", "weekly_utilization_rate",
+  "reports_per_utilization", "escalations_per_utilization", "diff_last_login_exam", "diff_util_exam_week",
+  "diff_util_exam_total", "engagement_period_ratio",
+  # Clinical
+  "time_since_last_health_exam", "prop_health_exams_week", "missing_health_exams", 
+  "multiple_exams_week","reports_per_exams","escalations_per_exams", "escalation_rate",
+  # Operational
+  "site_total_orders", "site_active_prop","site_activation_prop","site_escalation_rate","avg_site_dropoff", 
+  "avg_enrollment_period_days", "avg_time_to_activate_days", "site_reports_pop", "site_escalations_pop",
+  "rel_time_to_activate_ratio", "rel_reports_exam_ratio", "rel_escalation_rate",
+  # Site-level Benchmarks
+  "site_risk", "site_active_util_rate","site_active_prop_weekly_exams", 
+  "site_total_util_rate","site_total_prop_weekly_exams", "site_engagement_ratio"
+)
+
+# Keep patient_id attached during NA removal
+features_pt_var <- features_pt %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  drop_na()
+
+# Now you can separate features and patient_ids correctly
+patient_ids <- features_pt_var$patient_id
+features_pt_var_clean <- features_pt_var %>%
+  select(-patient_id)
+
+summary_table <- features_pt %>%
+  select(all_of(features_pt_vars)) %>%
+  pivot_longer(cols = everything(), names_to = "Variable", values_to = "Value") %>%
+  group_by(Variable) %>%
+  summarise(
+    Count = sum(!is.na(Value)),
+    Missing = sum(is.na(Value)),
+    Mean = mean(Value, na.rm = TRUE),
+    Median = median(Value, na.rm = TRUE),
+    SD = sd(Value, na.rm = TRUE),
+    Min = min(Value, na.rm = TRUE),
+    Max = max(Value, na.rm = TRUE),
+    Q1 = quantile(Value, 0.25, na.rm = TRUE),
+    Q3 = quantile(Value, 0.75, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Outputs
+print(features_pt_vars)
+print(features_site_var)
+print(summary_table)
+```
+
+```{r}
+# Patients kept and dropped
+kept_patients <- features_pt %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  drop_na()
+
+dropped_patients <- features_pt %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  anti_join(kept_patients, by = "patient_id")
+
+# Show the dropped patient(s) and their missing features
+dropped_missing_features <- dropped_patients %>%
+  pivot_longer(cols = -patient_id, names_to = "Feature", values_to = "Value") %>%
+  filter(is.na(Value))
+
+print(dropped_patients$patient_id)
+print(dropped_missing_features)
+
+# add pt id
+features_pt_var <- features_pt %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  drop_na()
+
+
+# Comparison Tests
+missing_patients <- setdiff(active_features_pt$patient_id, features_pt_var$patient_id)
+extra_patients <- setdiff(features_pt_var$patient_id, active_features_pt$patient_id)
+
+cat("Missing in features_pt_var:\n")
+print(missing_patients)
+
+cat("Extra in features_pt_var:\n")
+print(extra_patients)
+
+v_dropped_missing_features <- features_pt %>%
+  filter(patient_id %in% missing_patients) %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  pivot_longer(cols = -patient_id, names_to = "Feature", values_to = "Value") %>%
+  filter(is.na(Value))
+
+print(missing_patients)
+print(v_dropped_missing_features)
+
+# Check dependencies for patient 80
+patient_to_check <- 80
+
+dependent_features <- features_pt %>%
+  filter(patient_id == patient_to_check) %>%
+  select(patient_id, all_of(features_pt_vars)) %>%
+  pivot_longer(cols = -patient_id, names_to = "Feature", values_to = "Value") %>%
+  mutate(IsMissing = is.na(Value) | is.nan(Value))
+
+# Show all features for this patient and mark missing
+print(dependent_features)
+
+# Optional: Show only the missing features
+missing_features_patient <- dependent_features %>%
+  filter(IsMissing)
+print(missing_features_patient)
+
+features_site %>%
+  filter(health_system_provider_id == "A") %>%
+  pivot_longer(cols = -health_system_provider_id, 
+               names_to = "Metric", 
+               values_to = "Value")
+
+# 0 / 0 causes NaNs so need to re-write feature pipline; error not even caused by neg time to activation in patient 80
+
+```
+
+
+```{r}
+
+features_site_viz <- features_pt %>%
+  group_by(health_system_provider_id) %>%
+  summarise(
+    site_weekly_utilization = mean(weekly_utilization_rate, na.rm = TRUE),
+    site_avg_time_since_login = mean(time_since_last_login, na.rm = TRUE),
+    site_avg_missing_exams = mean(missing_health_exams, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(features_site_viz, aes(x = factor(health_system_provider_id), y = site_weekly_utilization)) +
+  geom_boxplot(fill = "skyblue") +
+  labs(title = "Avg Weekly Utilization Rate by Site", x = "Site", y = "Weekly Utilization Rate") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+
+
+```{r}
+compare_feature_sets <- function(df1, df2, name1 = "Dataset 1", name2 = "Dataset 2") {
+  # Print column names
+  cat("\n", name1, " Features:\n", sep = "")
+  print(colnames(df1))
+  
+  cat("\n", name2, " Features:\n", sep = "")
+  print(colnames(df2))
+  
+  # Compare differences
+  diff_1_vs_2 <- setdiff(colnames(df1), colnames(df2))
+  diff_2_vs_1 <- setdiff(colnames(df2), colnames(df1))
+  common_cols <- intersect(colnames(df1), colnames(df2))
+  
+  cat("\nColumns in ", name1, " but not in ", name2, ":\n", sep = "")
+  print(diff_1_vs_2)
+  
+  cat("\nColumns in ", name2, " but not in ", name1, ":\n", sep = "")
+  print(diff_2_vs_1)
+  
+  cat("\nColumns present in both:\n")
+  print(common_cols)
+  
+  # Optionally return a list of differences
+  return(list(
+    only_in_df1 = diff_1_vs_2,
+    only_in_df2 = diff_2_vs_1,
+    common_cols = common_cols
+  ))
+}
+
+# Comparison Tests
+compare_feature_sets(features_pt, features_site, name1 = "Patient Features", name2 = "Site Features")
+
+```
+
+```{r}
+compare_feature_sets(features_pt, features_pt_var, name1 = "Pt Features", name2 = "Pt Features Var")
+```
+
+
+
+## EDA Analysis on Features
+
+```{r}
+
+run_full_eda <- function(df, bins = 30, show_labels = FALSE, show_table = TRUE, show_heatmap = TRUE, method = "pearson") {
+  library(dplyr)
+  library(ggplot2)
+  library(lubridate)
+  library(knitr)
+  library(rlang)
+  
+  # Detect variable types
+  date_vars <- names(df)[sapply(df, lubridate::is.Date)]
+  cat_vars <- names(df)[sapply(df, is.factor) | sapply(df, is.character)]
+  num_vars <- names(df)[sapply(df, is.numeric)]
+  
+  message("Detected Variables: ",
+          length(num_vars), " numeric, ",
+          length(cat_vars), " categorical, ",
+          length(date_vars), " date variables.")
+  
+  # --- Continuous Variables ---
+  for (v in num_vars) {
+    message("\n EDA for continuous variable: ", v)
+    print(
+      eda_continuous(df, !!sym(v), bins = bins, show_labels = show_labels, show_table = show_table)
+    )
+  }
+  
+  # --- Categorical Variables ---
+  for (v in cat_vars) {
+    message("\n EDA for categorical variable: ", v)
+    
+    df_summary <- df %>%
+      count(!!sym(v), name = "Count") %>%
+      arrange(desc(Count))
+    
+    eda_catergorical(df_summary, !!sym(v), Count, title = paste("Distribution of", v),
+                     show_labels = show_labels, show_table = show_table)
+  }
+  
+  # --- Date / Time-Series Variables ---
+  for (v in date_vars) {
+    message("\n EDA for time series variable: ", v)
+    
+    df_summary <- df %>%
+      count(!!sym(v), name = "Count") %>%
+      arrange(!!sym(v))
+    
+    eda_time_series(df_summary, !!sym(v), Count, title = paste("Time Series of", v),
+                    show_labels = show_labels, show_table = show_table)
+  }
+  
+  # --- Correlation Heatmap for Numeric Variables ---
+  if (show_heatmap && length(num_vars) > 1) {
+    message("\n Generating correlation heatmap for numeric variables...")
+    heatmap_results <- correlation_heatmap_sig(df, vars = num_vars, method = method)
+    return(heatmap_results)  # Returns correlation & p-value matrices
+  }
+  
+  message("\n Full EDA completed!")
+}
+
+```
+
+```{r}
+
+# Run EDA with correlation heatmap
+eda_results <- run_full_eda(features_pt, bins = 40, show_labels = FALSE, show_table = TRUE, show_heatmap = TRUE)
+
+# Inspect correlation and p-value matrices
+eda_results$correlation_matrix
+eda_results$p_value_matrix
+
+```
+
+
+```{r}
+# Specific Investigations
+
+# Negative time to activate?
+eda_catergorical(features_pt, patient_id, time_to_activate_days, "Time to Activate", show_labels = TRUE)
+
+features_pt %>%
+  filter(time_to_activate_days < 0) %>%
+  select(patient_id, time_to_activate_days)
+
+# 80 123
+
+data %>%
+  filter(patient_id == "80" | patient_id == "123") %>%
+  select(patient_id, health_system_provider_id, order_date, enrollment_activation_date)
+
+```
+
+```{r}
+# Data Checks
+
+data_checks <- data %>%
+  mutate(
+    negative_time_to_activate = enrollment_activation_date < order_date,
+    last_login_before_enrollment = last_login_date < enrollment_activation_date,
+    health_exam_before_enrollment = last_health_exam_date < enrollment_activation_date,
+    reports_before_activation = total_reports_generated > 0 & is.na(enrollment_activation_date),
+    escalations_exceed_reports = total_reports_escalated_to_treating_physician > total_reports_generated,
+    weekly_exceed_daily_utils = weekly_utilization > daily_utilization,
+    weekly_exceed_total_exams = weekly_health_exam > total_health_exam,
+    no_activation_with_data = if_else(
+      is.na(enrollment_activation_date) & 
+        rowSums(across(c(daily_utilization, weekly_utilization, 
+                         total_health_exam, weekly_health_exam, 
+                         total_reports_generated, 
+                         total_reports_escalated_to_treating_physician), 
+                       ~ replace_na(., 0))) > 0,
+      TRUE, FALSE
+    ),
+    
+    data_anomaly = negative_time_to_activate |
+                  last_login_before_enrollment |
+                  health_exam_before_enrollment |
+                  reports_before_activation |
+                  escalations_exceed_reports |
+                  weekly_exceed_daily_utils |
+                  weekly_exceed_total_exams |
+                  no_activation_with_data
+  )
+
+# View all flagged records
+anomalies <- data_checks %>%
+  filter(
+    negative_time_to_activate |
+    last_login_before_enrollment |
+    health_exam_before_enrollment |
+    reports_before_activation |
+    escalations_exceed_reports |
+    weekly_exceed_daily_utils |
+    weekly_exceed_total_exams |
+    no_activation_with_data
+  ) %>%
+  select(
+    patient_id, health_system_provider_id,
+    order_date, enrollment_activation_date, last_login_date, last_health_exam_date,
+    total_reports_generated, total_reports_escalated_to_treating_physician,
+    negative_time_to_activate, last_login_before_enrollment,
+    health_exam_before_enrollment, reports_before_activation, escalations_exceed_reports, weekly_exceed_daily_utils, weekly_exceed_total_exams, no_activation_with_data
+  )
+
+print(anomalies)
+
+```
+
+```{r}
+# Add error flag to analysis for LATER | REMINDER ***********
+
+features_pt_corr <- features_pt %>%
+  mutate(
+    negative_activation = time_to_activate_days < 0
+  )
+
+```
+
+# Cluster on whole feature set
+
+```{r}
+
+# Remove rows with NA (or you can impute)
+features_pt_var_clean <- features_pt_var %>% na.omit()
+
+nrow(features_pt_var_clean)
+
+# Standardize for clustering
+features_pt_var_clean_scaled <- scale(features_pt_var_clean)
+
+# Elbow method
+fviz_nbclust(features_pt_var_clean_scaled, kmeans, method = "wss") +
+  theme_minimal()
+
+# Silhouette method
+fviz_nbclust(features_pt_var_clean_scaled, kmeans, method = "silhouette") +
+  theme_minimal()
+```
+
+
+```{r}
+# Run K-means
+set.seed(123)
+k <- 6  # from elbow/silhouette
+features_pt_var_kmeans <- kmeans(features_pt_var_clean_scaled, centers = k, nstart = 25)
+
+# Convert scaled matrix to data frame and add patient_id
+features_pt_var_clusters <- as.data.frame(features_pt_var_clean_scaled) %>%
+  mutate(
+    patient_id = patient_ids,
+    cluster = factor(features_pt_var_kmeans$cluster)
+  )
+
+# Cluster summary
+cluster_summary <- features_pt_var_clusters %>%
+  group_by(cluster) %>%
+  summarise(across(where(is.numeric), mean, na.rm = TRUE))
+
+# Count patients per cluster
+cluster_counts <- features_pt_var_clusters %>%
+  group_by(cluster) %>%
+  summarise(n_patients = n())
+
+# Results with patient_id and cluster
+results <- features_pt_var_clusters %>%
+  select(patient_id, cluster)
+
+# Visualize
+fviz_cluster(features_pt_var_kmeans, data = features_pt_var_clean_scaled,
+             geom = "point", ellipse.type = "convex",
+             main = "Engagement Clusters")
+
+print(cluster_counts)
+print(cluster_summary)
+
+```
+
+## Cluster on feature_site
+
+```{r}
+
+# Drop NAs for clustering
+features_site_var_clean <- features_site_var %>% na.omit()
+
+# Keep corresponding site IDs after NA removal
+site_ids_clean <- health_system_provider_id[complete.cases(features_site_var)]
+
+nrow(features_site_var_clean)
+
+# Standardize for clustering
+features_site_var_scaled <- scale(features_site_var_clean)
+
+# Limit k to number of sites
+max_k <- nrow(features_site_var_clean) - 1
+
+# Elbow method
+fviz_nbclust(features_site_var_scaled, kmeans, method = "wss", k.max = max_k) +
+  theme_minimal()
+
+# Silhouette method
+fviz_nbclust(features_site_var_scaled, kmeans, method = "silhouette", k.max = max_k) +
+  theme_minimal()
+```
+
+
+```{r}
+# Run K-means
+set.seed(123)
+k <- 2  # from elbow/silhouette
+features_site_var_kmeans <- kmeans(features_site_var_scaled, centers = k, nstart = 25)
+
+# Convert scaled matrix to data frame and add patient_id
+features_site_var_clusters <- as.data.frame(features_site_var_scaled) %>%
+  mutate(
+    health_system_provider_id = site_ids_clean,
+    cluster = factor(features_site_var_kmeans$cluster)
+  )
+
+# Cluster summary
+cluster_summary <- features_site_var_clusters %>%
+  group_by(cluster) %>%
+  summarise(across(where(is.numeric), mean, na.rm = TRUE))
+
+# Count sites per cluster
+cluster_counts <- features_site_var_clusters %>%
+  group_by(cluster) %>%
+  summarise(
+    n_sites = n(),
+    health_system_provider_ids = paste(health_system_provider_id, collapse = ", ")
+  )
+
+# Results with health_system_provider_id and cluster
+results <- features_site_var_clusters %>%
+  select(health_system_provider_id, cluster)
+
+# Visualize
+fviz_cluster(features_site_var_kmeans, data = features_site_var_scaled,
+             geom = "point", ellipse.type = "convex",
+             main = "Site Clusters")
+
+print(cluster_counts)
+print(cluster_summary)
+
+```
+
+1. Clusters Overview
+Cluster 1 (Red, 3 sites)
+
+Sites: Health System IDs 1, 2 and possibly a third small site.
+
+These sites have lower values (negative z-scores) for nearly all engagement and activity metrics:
+
+Low orders, activations, exams, reports, escalations
+
+Low engagement ratios and total utilization rates
+
+Low report population and escalation rates
+
+Higher drop-off
+
+Interpretation: These are underperforming or low-activity sites, possibly smaller centers with poor engagement.
+
+Cluster 2 (Blue/Teal, 7 sites)
+
+Sites: Health System IDs 7 plus 6 others
+
+These sites have moderate-to-high standardized scores:
+
+Higher total orders, activations, exams, reports
+
+Higher engagement and utilization rates
+
+Lower drop-off
+
+Interpretation: These are higher-performing, well-engaged sites, likely core contributors to your program.
+
+2. PCA Plot Interpretation
+Dim1 (46.4% variance): Likely represents overall activity/engagement
+
+Left (negative) = low activity (Cluster 1)
+
+Right (positive) = high activity (Cluster 2)
+
+Dim2 (19.9% variance): Captures a secondary pattern, possibly drop-off vs. sustained engagement
+
+Cluster 1 is slightly higher on Dim2, reflecting high drop-off or low engagement sustainability.
+
+3. Key Takeaways
+Bimodal distribution of sites:
+
+Cluster 1 (Low performers): 3 sites contributing minimal engagement; they may need support or targeted interventions.
+
+Cluster 2 (High performers): 7 sites are engaged and performing closer to or above average.
+
+Operational Implication:
+
+Focus on underperforming sites for training, reminders, or additional resourcing.
+
+Learn from high-performing sites to replicate best practices.
+
+Cluster Composition
+Cluster 1
+
+2 sites: A, H
+
+Represents low-performing / low-engagement sites.
+
+Cluster 2
+
+7 sites: B, C, D, E, F, G, I
+
+Represents higher-performing / higher-engagement sites.
+
+Cluster Characteristics (Scaled Averages)
+Feature Category	Cluster 1 (A,H)	Cluster 2 (B–G,I)
+Orders / Activation	Negative (below average)	Positive (above average)
+Active Patients / Exams	Below average	Slightly above average
+Reports & Escalations	Very low (both reports & escalations)	Higher reporting & escalations
+Dropoff	High (positive value)	Low (negative value)
+Engagement Ratios	Strong negative	Strong positive
+Site Risk	Higher risk (-1.29 scaled)	Lower risk (+0.37 scaled)
+
+Key takeaway:
+
+Cluster 1 (A, H): Small, underperforming sites with fewer patients, reports, and escalations. They have higher drop-off and negative engagement metrics.
+
+Cluster 2 (B–G, I): Larger, more active sites with higher utilization and engagement. Lower drop-off and lower risk.
+
+Strategic Interpretation
+Cluster 1 (2 sites) might need targeted interventions to improve activation and engagement, possibly via training, improved onboarding, or local support.
+
+Cluster 2 (7 sites) are stable/high-performing sites, likely driving most of the engagement and reporting.
+
+## Calcualting and Assigning a Site Score
+
+```{r}
+# Create a site score as the mean of all scaled numeric features
+features_site_var_clusters <- features_site_var_clusters %>%
+  rowwise() %>%
+  mutate(site_score = mean(c_across(where(is.numeric)), na.rm = TRUE)) %>%
+  ungroup()
+
+# assign site status
+features_site_var_clusters <- features_site_var_clusters %>%
+  mutate(
+    site_status = case_when(
+      cluster == 1 ~ "Underperforming",
+      cluster == 2 ~ "Performing",
+      TRUE ~ "Unknown"
+    )
+  )
+
+# Merge back to features_site and features_pt
+features_site_with_scores <- features_site %>%
+  left_join(
+    features_site_var_clusters %>%
+      select(health_system_provider_id, site_score, site_status),
+    by = "health_system_provider_id"
+  )
+
+features_pt_with_scores <- features_pt %>%
+  left_join(
+    features_site_with_scores %>%
+      select(health_system_provider_id, site_score, site_status),
+    by = "health_system_provider_id"
+  )
+
+```
+
+## Visuale Site Scores
+
+```{r}
+site_leaderboard <- features_site_with_scores %>%
+  select(health_system_provider_id, site_score, site_status) %>%
+  arrange(desc(site_score)) %>%
+  mutate(rank = row_number())
+
+print(site_leaderboard)
+
+ggplot(site_leaderboard, aes(x = reorder(health_system_provider_id, site_score), 
+                             y = site_score, fill = site_status)) +
+  geom_bar(stat = "identity", color = "black") +
+  coord_flip() +
+  geom_text(aes(label = round(site_score, 2)), hjust = -0.2) +
+  scale_fill_manual(values = c("Underperforming" = "red", "Performing" = "green", "Medium" = "orange")) +
+  labs(title = "Ranked Site Leaderboard", 
+       x = "Site (health_system_provider_id)", 
+       y = "Site Score") +
+  theme_minimal()
+
+ggplot(site_leaderboard, aes(x = site_score, fill = site_status)) +
+  geom_density(alpha = 0.4) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+  labs(title = "Site Score Distribution", x = "Site Score", y = "Density") +
+  theme_minimal()
+
+```
+
+## Creating Feature Subsets
+
+```{r}
+
+## Pt Features
+
+colnames(features_pt_var)
+
+```
+```{r}
+
+# Engagement (individual) relate to app usage, logins, and engagement behavior - 10 vars
+vars_engagement <- c(
+  "time_to_activate_days", "time_since_last_login", 
+  "daily_utilization_rate", "weekly_utilization_rate",
+  "reports_per_utilization", "escalations_per_utilization", 
+  "diff_last_login_exam", "diff_util_exam_week",
+  "diff_util_exam_total", "engagement_period_ratio"
+)
+
+# Clinic (health) reflect health exam frequency, reporting, and escalation at the patient level - 7 vars
+vars_clinic <- c(
+  "time_since_last_health_exam", "prop_health_exams_week",
+  "missing_health_exams", "multiple_exams_week",
+  "reports_per_exams", "escalations_per_exams", "escalation_rate"
+)
+
+# Operations (site-related) capture site-level operational metrics and performance - 18 vars
+vars_operations <- c(
+  "site_total_orders", "site_active_prop", "site_activation_prop", 
+  "site_escalation_rate", "avg_site_dropoff",
+  "avg_enrollment_period_days", "avg_time_to_activate_days",
+  "site_reports_pop", "site_escalations_pop",
+  "rel_time_to_activate_ratio", "rel_reports_exam_ratio", 
+  "rel_escalation_rate", "site_risk", "site_active_util_rate",
+  "site_active_prop_weekly_exams", "site_total_util_rate",
+  "site_total_prop_weekly_exams", "site_engagement_ratio"
+)
+
+```
+
+
+
+
+### Insights 
+Engagement Score: time_since_last_login, weekly_utilization_rate, diff_last_login_exam, diff_util_exam_total
+Clinical Score: time_since_last_health_exam, escalation_rate, missing_health_exams,reports_per_exams
+Operational Score: site_active_prop, site_total_orders, site_escalation_rate, avg_enrollment_period_days
+Site Score: site_utilization_rate, site_weekly_exams, site_escalations_pop
+
+## Engagment Clusters
+
+```{r}
+library(dplyr)
+library(tidyr)
+
+# Subset engagement variables (exclude patient_id)
+engagement_data <- features_pt_var %>%
+  select(all_of(vars_engagement)) %>%
+  drop_na()  # Drop rows with any missing values
+
+# Scale the engagement data for clustering
+engagement_scaled <- scale(engagement_data)
+
+# Elbow method
+fviz_nbclust(engagement_scaled, kmeans, method = "wss") + theme_minimal()
+
+# Silhouette method
+fviz_nbclust(engagement_scaled, kmeans, method = "silhouette") + theme_minimal()
+
+```
+
+
+
+```{r}
+set.seed(123)
+k <- 4  # choose from elbow/silhouette
+engagement_kmeans <- kmeans(engagement_scaled, centers = k, nstart = 25)
+
+# Add cluster labels to data
+engagement_clusters <- as.data.frame(engagement_scaled) %>%
+  mutate(cluster = factor(engagement_kmeans$cluster))
+
+fviz_cluster(engagement_kmeans, data = engagement_scaled,
+             geom = "point", ellipse.type = "convex",
+             main = "Engagement Clusters")
+
+cluster_summary <- engagement_clusters %>%
+  group_by(cluster) %>%
+  summarise(across(everything(), mean, na.rm = TRUE))
+
+
+print(cluster_summary)
+
+# Join patient IDs to the cluster assignments
+engagement_clusters <- engagement_clusters %>%
+  mutate(patient_id = patient_ids)  # Add the original IDs
+
+# Summarise clusters with counts and patient ID lists
+cluster_counts <- engagement_clusters %>%
+  group_by(cluster) %>%
+  summarise(
+    n_patients = n(),
+    patient_ids = paste(patient_id, collapse = ", "),
+    .groups = "drop"
+  )
+
+print(cluster_counts)
+
+```
+```{r}
+library(dplyr)
+
+set.seed(123)
+k <- 4  # Based on elbow/silhouette
+engagement_kmeans <- kmeans(engagement_scaled, centers = k, nstart = 25)
+
+# Add cluster assignments and patient IDs
+engagement_clusters <- as.data.frame(engagement_scaled) %>%
+  mutate(
+    engagement_cluster = factor(engagement_kmeans$cluster),
+    patient_id = patient_ids
+  )
+
+# Map cluster labels (assuming k=4)
+cluster_labels <- c(
+  "Sporadic User",
+  "Occasional High-Value",
+  "Core Engaged User",
+  "Inactive/Churned"
+)
+
+engagement_clusters <- engagement_clusters %>%
+  mutate(engagement_profile = factor(cluster_labels[as.integer(engagement_cluster)],
+                                     levels = cluster_labels))
+
+# Summarise clusters with means
+cluster_summary <- engagement_clusters %>%
+  group_by(engagement_cluster, engagement_profile) %>%
+  summarise(across(where(is.numeric), mean, na.rm = TRUE), .groups = "drop")
+
+print(cluster_summary)
+
+# Summarise clusters with counts and patient ID lists
+cluster_counts <- engagement_clusters %>%
+  group_by(engagement_cluster, engagement_profile) %>%
+  summarise(
+    n_patients = n(),
+    patient_ids = paste(patient_id, collapse = ", "),
+    .groups = "drop"
+  )
+
+print(cluster_counts)
+
+```
+
+```{r}
+library(factoextra)
+library(ggplot2)
+library(ggrepel)
+
+library(factoextra)
+
+library(factoextra)
+
+# Map your cluster labels
+cluster_labels <- c(
+  "Sporadic User",
+  "Occasional High-Value",
+  "Core Engaged User",
+  "Inactive/Churned"
+)
+
+# Create cluster assignments with labels
+engagement_clusters_labeled <- engagement_clusters %>%
+  mutate(engagement_profile = factor(
+    cluster_labels[as.integer(engagement_kmeans$cluster)],
+    levels = cluster_labels
+  ))
+
+# Visualize with labeled legend
+fviz_cluster(
+  list(data = engagement_scaled, cluster = engagement_clusters_labeled$engagement_profile),
+  geom = "point",
+  ellipse.type = "convex",
+  main = "Engagement Clusters"
+)
+
+
+```
+
+```{r}
+library(factoextra)
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+
+# Perform PCA for plotting
+engagement_pca <- prcomp(engagement_scaled, scale. = FALSE)
+pca_coords <- as.data.frame(engagement_pca$x[,1:2]) %>%
+  rename(PC1 = PC1, PC2 = PC2) %>%
+  mutate(patient_id = patient_ids,
+         cluster = engagement_kmeans$cluster)
+
+# Add human-readable cluster names
+cluster_labels <- c(
+  "Sporadic User",
+  "Occasional High-Value",
+  "Core Engaged User",
+  "Inactive/Churned"
+)
+
+pca_coords <- pca_coords %>%
+  mutate(engagement_profile = factor(
+    cluster_labels[as.integer(cluster)],
+    levels = cluster_labels
+  ))
+
+# Plot clusters
+ggplot(pca_coords, aes(x = PC1, y = PC2, color = engagement_profile)) +
+  geom_point(size = 3, alpha = 0.7) +
+  stat_ellipse(aes(group = engagement_profile), type = "norm") +
+  geom_text_repel(
+    data = pca_coords %>% filter(patient_id %in% c(80, 123)),
+    aes(label = patient_id),
+    size = 4,
+    color = "black"
+  ) +
+  labs(
+    title = "Engagement Clusters with Selected Patient IDs",
+    color = "Cluster Profile",
+    x = "PC1",
+    y = "PC2"
+  ) +
+  theme_minimal()
+
+```
+
+
+Cluster Overview
+Cluster 1 (n=4) – Moderate Engagers
+
+Profile:
+
+Fast activation (-1.04 SD)
+
+Moderate recent logins (-0.56 SD)
+
+Average daily and high weekly utilization (+0.62 SD)
+
+Low reports and escalations (~0 SD)
+
+Interpretation: These are moderately engaged patients who log in regularly and complete weekly tasks but do not generate many reports or escalations.
+
+Intervention:
+
+Encourage continued participation with light-touch nudges.
+
+Promote deeper feature use, like submitting reports or assessments.
+
+Cluster 2 (n=17) – Lapsed Users
+
+Profile:
+
+Average activation speed (~0 SD)
+
+Long time since last login (+1.38 SD)
+
+Very low utilization (-1.13 to -1.37 SD)
+
+Reports and escalations slightly above average (+0.65 / +0.36 SD)
+
+Interpretation: These patients started but have disengaged, with minimal usage and low engagement period ratios (-1.41 SD).
+
+Intervention:
+
+Launch re-engagement campaigns: notifications, emails, or clinician check-ins.
+
+Offer reminders or incentives for completing tasks.
+
+Cluster 3 (n=39) – Active Engagers
+
+Profile:
+
+Slightly slower activation (+0.09 SD)
+
+Regular login (-0.59 SD)
+
+High utilization (+0.56 daily, +0.60 weekly)
+
+Reports and escalations are slightly below average (small negatives)
+
+Interpretation: These are your core active users—frequent logins, consistent task completion, and balanced reporting.
+
+Intervention:
+
+Maintain engagement with gamification and positive reinforcement.
+
+Could be invited to beta features or ambassador programs.
+
+Cluster 4 (n=2) – Sporadic/Reactive Users
+
+Profile:
+
+Average activation (~0 SD)
+
+Long time since last login (+1.0 SD)
+
+Very low utilization (-1.1 SD)
+
+Reports per utilization very high (+0.81 SD) but negative escalations
+
+Large gaps in activity (diff_last_login_exam = +4.77 SD)
+
+Interpretation: These users rarely log in, but when they do, they submit reports or require attention.
+
+Intervention:
+
+Targeted personal outreach or clinician-led calls.
+
+Simplify the pathway for them to complete core tasks with minimal effort.
+
+Engagement Segmentation
+Cluster 3 (Active): Maintain engagement
+
+Cluster 1 (Moderate): Encourage deeper use
+
+Cluster 2 (Lapsed): Focus on re-engagement campaigns
+
+Cluster 4 (Sporadic): Use personalized interventionsz
+
+```{r}
+# PCA to identify engagement drivers
+
+library(FactoMineR)
+
+# Run PCA
+engagement_pca <- PCA(engagement_scaled, graph = FALSE)
+
+# Visualize variance explained
+fviz_eig(engagement_pca)
+
+# Visualize patients in PCA space colored by cluster
+fviz_pca_ind(
+  engagement_pca,
+  habillage = engagement_clusters$cluster,
+  addEllipses = TRUE,
+  ellipse.type = "convex"  # works with 2-point clusters
+)
+
+```
+
+Cluster 1 (Red, 4 patients)
+
+Very distinct, upper-right PCA quadrant.
+Moderate negative engagement metrics (low utilization).
+Likely new or sporadic users.
+
+Cluster 2 (Green, 17 patients)
+
+Left quadrant of PCA.
+Negative utilization rates (low daily/weekly engagement) but high reporting per use.
+Likely occasional but meaningful users—they log in rarely but generate useful data.
+
+Cluster 3 (Teal, 39 patients)
+
+Largest group, bottom-left PCA region.
+Moderate to high engagement (positive utilization rates).
+Likely core engaged users, forming the backbone of the platform.
+
+Cluster 4 (Purple, 2 patients)
+Sparse top-left cluster.
+Very low utilization and long time since last login; possibly inactive or churned users.
+
+2. PCA Interpretation
+PC1 (39%): Likely separates utilization intensity (right = higher activity).
+PC2 (18.2%): Likely separates engagement type (top = sporadic/reporting-driven, bottom = consistent use).
+Scree plot confirms 2–3 components explain ~70% variance, justifying a 2D cluster visualization.
+
+3. Recommended Interventions
+Cluster-Specific Engagement Strategy:
+
+ Cluster 1 – Sporadic Users (Red, n=4)
+Intervention:
+Personalized onboarding refreshers.
+Triggered nudges after inactivity.
+Highlight immediate value (short success loops).
+
+ Cluster 2 – Occasional High-Value Users (Green, n=17)
+Intervention:
+Encourage habit formation with light gamification.
+Promote streaks or weekly check-ins.
+Reward their reporting behaviors.
+
+ Cluster 3 – Core Engaged Users (Teal, n=39)
+
+Intervention:
+Maintain engagement with advanced features.
+Introduce referral or ambassador programs.
+Test new feature pilots here—they are most active.
+
+ Cluster 4 – Inactive/Churned Users (Purple, n=2)
+
+Intervention:
+Win-back campaigns (emails, notifications).
+Request feedback or exit survey.
+Evaluate if they are suitable for reactivation or need segmentation out.
+
+
+
+```{r}
+# Heatmap to identify which engagement metrics are drivers for each cluster
+
+library(dplyr)
+library(reshape2)
+library(ggplot2)
+library(scales)
+
+# Combine cluster assignments with original data
+heatmap_engage_clustered <- engagement_scaled %>%
+  as.data.frame() %>%
+  mutate(cluster = factor(engagement_clusters$cluster))
+
+
+# Calculate mean engagement per cluster
+cluster_means <- heatmap_engage_clustered %>%
+  group_by(cluster) %>%
+  summarise(across(everything(), mean, na.rm = TRUE))
+
+# Convert to long format for ggplot2
+cluster_means_long <- cluster_means %>%
+  pivot_longer(
+    cols = -cluster,
+    names_to = "metric",
+    values_to = "mean_value"
+  )
+
+cluster_means_long <- cluster_means_long %>%
+  mutate(cluster_name = case_match(
+    as.character(cluster),
+    "1" ~ "Sporadic User",
+    "2" ~ "Occasional High-Value",
+    "3" ~ "Core Engaged User",
+    "4" ~ "Inactive/Churned"
+  ))
+
+# Min-max scale within each metric
+cluster_means_long <- cluster_means_long %>%
+  group_by(metric) %>%
+  mutate(scaled_value = (mean_value - min(mean_value)) / (max(mean_value) - min(mean_value))) %>%
+  ungroup()
+
+ggplot(cluster_means_long, aes(x = metric, y = cluster, fill = scaled_value)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "navy", high = "firebrick3") +
+  labs(
+    title = "Cluster Engagement Metric Heatmap",
+    x = "Engagement Metric",
+    y = "Cluster",
+    fill = "Scaled\nValue"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid = element_blank()
+  )
+
+```
+
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# 1. Summarize cluster means and convert to long format
+cluster_means_long <- engagement_clusters %>%
+  group_by(engagement_cluster) %>% 
+  summarise(across(-patient_id, mean, na.rm = TRUE)) %>%
+  pivot_longer(-engagement_cluster, names_to = "metric", values_to = "scaled_value") %>%
+  rename(cluster = engagement_cluster)
+
+# 2. Rename clusters with your labels
+cluster_means_long <- cluster_means_long %>%
+  mutate(cluster_name = case_match(
+    as.character(cluster),
+    "1" ~ "Sporadic User",
+    "2" ~ "Occasional High-Value",
+    "3" ~ "Core Engaged User",
+    "4" ~ "Inactive/Churned"
+  ))
+
+# 3. Pivot to wide format for metric clustering
+cluster_means_wide <- cluster_means_long %>%
+  select(cluster, metric, scaled_value) %>%
+  pivot_wider(names_from = metric, values_from = scaled_value)
+
+# 4. Compute metric order via hierarchical clustering
+mat <- as.matrix(cluster_means_wide[, -1])
+rownames(mat) <- cluster_means_wide$cluster
+col_dist <- dist(t(mat))
+col_hclust <- hclust(col_dist)
+metric_order <- col_hclust$labels[col_hclust$order]
+
+# 5. Clean metric labels and set factor order
+cluster_means_long <- cluster_means_long %>%
+  mutate(metric_clean = gsub("_", " ", metric),
+         metric_clean = tools::toTitleCase(metric_clean),
+         metric_clean = factor(metric_clean, 
+                               levels = tools::toTitleCase(gsub("_", " ", metric_order))))
+
+# 6. Set cluster_name as factor for y-axis ordering
+cluster_names <- c("Sporadic User", "Occasional High-Value", 
+                   "Core Engaged User", "Inactive/Churned")
+cluster_means_long$cluster_name <- factor(cluster_means_long$cluster_name, levels = cluster_names)
+
+# 7. Heatmap
+ggplot(cluster_means_long, aes(x = metric_clean, y = cluster_name, fill = scaled_value)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "navy", high = "firebrick3") +
+  labs(
+    title = "Cluster Engagement Metric Heatmap",
+    x = "Engagement Metric",
+    y = "Cluster",
+    fill = "Scaled\nValue"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.text.y = element_text(size = 12),
+    plot.title = element_text(face = "bold", size = 16),
+    panel.grid = element_blank()
+  )
+
+```
+```{r}
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+# 1. Summarize cluster means only on numeric columns
+cluster_means_long <- engagement_clusters %>%
+  group_by(engagement_cluster) %>% 
+  summarise(across(where(is.numeric) & !patient_id, mean, na.rm = TRUE)) %>%
+  pivot_longer(-engagement_cluster, names_to = "metric", values_to = "scaled_value") %>%
+  rename(cluster = engagement_cluster)
+
+# 2. Rename clusters
+cluster_means_long <- cluster_means_long %>%
+  mutate(cluster_name = case_match(
+    as.character(cluster),
+    "1" ~ "Sporadic User",
+    "2" ~ "Occasional High-Value",
+    "3" ~ "Core Engaged User",
+    "4" ~ "Inactive/Churned"
+  ))
+
+# 3. Pivot wide for clustering
+cluster_means_wide <- cluster_means_long %>%
+  select(cluster, metric, scaled_value) %>%
+  pivot_wider(names_from = metric, values_from = scaled_value)
+
+# 4. Remove columns with NA (if any remain)
+cluster_means_wide <- cluster_means_wide %>%
+  select(where(~ !any(is.na(.))))
+
+# 5. Compute metric order via hierarchical clustering
+mat <- as.matrix(cluster_means_wide[, -1])
+rownames(mat) <- cluster_means_wide$cluster
+col_dist <- dist(t(mat))
+col_hclust <- hclust(col_dist)
+metric_order <- col_hclust$labels[col_hclust$order]
+
+# 6. Clean metric labels
+cluster_means_long <- cluster_means_long %>%
+  filter(metric %in% colnames(cluster_means_wide)[-1]) %>%  # keep only metrics used
+  mutate(metric_clean = gsub("_", " ", metric),
+         metric_clean = tools::toTitleCase(metric_clean),
+         metric_clean = factor(metric_clean, 
+                               levels = tools::toTitleCase(gsub("_", " ", metric_order))))
+
+# 7. Factor cluster_name for y-axis order
+cluster_names <- c("Sporadic User", "Occasional High-Value", 
+                   "Core Engaged User", "Inactive/Churned")
+cluster_means_long$cluster_name <- factor(cluster_means_long$cluster_name, levels = cluster_names)
+
+# 8. Heatmap
+ggplot(cluster_means_long, aes(x = metric_clean, y = cluster_name, fill = scaled_value)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient(low = "navy", high = "firebrick3") +
+  labs(
+    title = "Cluster Engagement Metric Heatmap",
+    x = "Engagement Metric",
+    y = "Cluster",
+    fill = "Scaled\nValue"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.text.y = element_text(size = 12),
+    plot.title = element_text(face = "bold", size = 16),
+    panel.grid = element_blank()
+  )
+
+```
+
+
+
+1. Cluster Profiles
+1️⃣ Highly Engaged
+
+Red in “Diff Until Exam Week/Total” → Log in long before exams and maintain engagement.
+
+Mostly neutral elsewhere → Balanced usage across other metrics.
+
+2️⃣ Moderately Engaged
+
+Mostly dark purple (slightly below average) across most metrics.
+
+Blue in “Engagement Period Ratio” → Engage over a shorter period, probably last-minute use.
+
+3️⃣ Low Engagement
+
+All dark purple → Consistently below average on every metric.
+
+Rarely log in, low utilization, limited activity near exams.
+
+4️⃣ Niche/Outlier
+
+Bright red on “Diff Last Login Exam” → They log in very early relative to exams (outlier behavior).
+
+Moderate on other metrics → Could represent a small group with unique study patterns (early starters, then disappear).
+
+2. Metric Insights
+Time-based metrics (“Diff Until Exam Week/Total”) separate Highly Engaged from others.
+
+Engagement Period Ratio sharply differentiates Moderately Engaged (short bursts) vs. others.
+
+Utilization metrics (Daily/Weekly) are only slightly elevated in Highly Engaged;
+→ Suggests engagement is more about consistency and timing, not raw activity volume.
+
+3. Takeaways
+Highly Engaged students engage early and steadily → likely successful.
+
+Moderately Engaged log in less and for shorter periods → risk of under-prep.
+
+Low Engagement is disengaged across the board → at highest risk.
+
+Niche/Outlier may require special attention or separate strategies.
+
+### Engagement Composite Score
+
+```{r}
+# Engagement Composite Score
+
+vars_engagement <- c(
+  "time_to_activate_days", "time_since_last_login", 
+  "daily_utilization_rate", "weekly_utilization_rate",
+  "reports_per_utilization", "escalations_per_utilization", 
+  "diff_last_login_exam", "diff_util_exam_week",
+  "diff_util_exam_total", "engagement_period_ratio"
+)
+
+# Compute engagement score and add cluster labels
+library(dplyr)
+
+features_pt_var_scores <- features_pt_var %>%
+  # Standardize engagement features
+    mutate(across(all_of(vars_engagement), scale, .names = "{.col}_z")) %>%
+  rowwise() %>%
+  mutate(engagement_score = sum(c_across(ends_with("_z")), na.rm = TRUE)) %>%
+  ungroup() %>%
+  left_join(engagement_clusters %>% select(patient_id, cluster),
+            by = "patient_id") %>%
+  rename(engagement_cluster = cluster) %>% 
+  mutate(
+    engagement_profile = factor(
+      c("Sporadic User", "Occasional High-Value", "Core Engaged User", "Inactive/Churned")[as.integer(engagement_cluster)],
+      levels = c("Sporadic User", "Occasional High-Value", "Core Engaged User", "Inactive/Churned")
+    )
+  ) %>%
+  select(patient_id, engagement_score, engagement_cluster, engagement_profile)
+
+features_pt_scores %>%
+  select(patient_id, engagement_cluster, engagement_score, engagement_profile)
+
+```
+
+# Clinical Features
+
+```{r}
+library(dplyr)
+library(tidyr)
+
+# Subset engagement variables (exclude patient_id)
+clinic_data <- features_pt_var %>%
+  select(all_of(vars_clinic)) %>%
+  drop_na()  # Drop rows with any missing values
+
+# Scale the engagement data for clustering
+clinic_scaled <- scale(clinic_data)
+
+# Elbow method
+fviz_nbclust(clinic_scaled, kmeans, method = "wss") + theme_minimal()
+
+# Silhouette method
+fviz_nbclust(clinic_scaled, kmeans, method = "silhouette") + theme_minimal()
+
+```
+
+```{r}
+set.seed(123)
+k <- 4  # choose from elbow/silhouette
+clinic_kmeans <- kmeans(clinic_scaled, centers = k, nstart = 25)
+
+# Add cluster labels to data
+clinic_clusters <- as.data.frame(clinic_scaled) %>%
+  mutate(cluster = factor(clinic_kmeans$cluster))
+
+fviz_cluster(engagement_kmeans, data = clinic_scaled,
+             geom = "point", ellipse.type = "convex",
+             main = "Clinical Clusters")
+
+cluster_summary <- clinic_clusters %>%
+  group_by(cluster) %>%
+  summarise(across(everything(), mean, na.rm = TRUE))
+
+
+print(cluster_summary)
+
+# Join patient IDs to the cluster assignments
+clinic_clusters <- clinic_clusters %>%
+  mutate(patient_id = patient_ids)  # Add the original IDs
+
+# Summarise clusters with counts and patient ID lists
+cluster_counts <- clinic_clusters %>%
+  group_by(cluster) %>%
+  summarise(
+    n_patients = n(),
+    patient_ids = paste(patient_id, collapse = ", "),
+    .groups = "drop"
+  )
+
+print(cluster_counts)
+```
+
+Cluster Overview
+Cluster	Size	Key Features (z-scores)	Interpretation
+1	39	Slightly recent exams (-0.54), moderate weekly exam rate (0.44), low missed exams (-0.49), low escalations (-0.15)	Steady Regulars – Patients maintain a stable cadence with minimal risk.
+2	6	Long time since last exam (1.21), low exam frequency (-1.40), high missed exams (1.06), very high escalations per exam (2.00) and rate (1.12)	At-Risk Escalators – Disengaged from regular exams but trigger escalations when seen.
+3	6	Very frequent exams (-0.69 time since last, 1.21 per week), multiple exams/week (2.98), low reports/escalations (-0.40 / -0.43)	High Touch, Low Risk – Highly monitored patients with minimal issues.
+4	11	Long gaps (1.63), low frequency (-1.44), high missed exams (1.63), low escalations (-0.34), negative escalation rate (-1.47)	Disengaged Non-Escalators – Lost to follow-up with low acute risk signals.
+
+Interpretation
+Cluster 1 – Steady Regulars
+
+Patients generally maintain regular exam cadence, low missed exams, and low escalations.
+
+Risk: Low.
+
+Implication: Continue current care model with standard follow-up.
+
+Cluster 2 – At-Risk Escalators
+
+Rarely seen, frequently miss exams, but when examined, show high escalation needs.
+
+Risk: High (latent issues surface as escalations).
+
+Implication: Proactive outreach, care coordination, telehealth reminders, and safety checks.
+
+Cluster 3 – High Touch, Low Risk
+
+Multiple exams per week, minimal escalations or reports.
+
+Risk: Low, possibly over-monitored or in an intensive program.
+
+Implication: Could optimize resources; maintain for high-risk conditions.
+
+Cluster 4 – Disengaged Non-Escalators
+
+Rarely seen, many missed exams, low escalation rate.
+
+Risk: Medium-Low; silent disengagement could turn risky over time.
+
+Implication: Light-touch re-engagement, SMS reminders, education on preventive care.
+
+Proposed Cluster Labels
+Steady Regulars (Cluster 1)
+
+At-Risk Escalators (Cluster 2)
+
+High Touch, Low Risk (Cluster 3)
+
+Disengaged Non-Escalators (Cluster 4)
+
+Intervention Strategy
+Cluster	Intervention Focus
+Steady Regulars	Maintain engagement; periodic nudges; standard follow-ups.
+At-Risk Escalators	High-priority outreach; scheduled check-ins; case management; targeted telehealth.
+High Touch, Low Risk	Evaluate necessity of frequent exams; optimize care frequency; maintain monitoring for chronic/critical conditions.
+Disengaged Non-Escalators	Low-touch engagement (SMS/email), wellness campaigns, reminder systems; monitor for future risk.
+
+
+## Clincial Risk Score
+
+```{r}
+
+# Compute Clinic Score and Cluster Info
+clinic_scores <- features_pt_var %>%
+  # Standardize clinic features
+  mutate(across(all_of(vars_clinic), scale, .names = "{.col}_z")) %>%
+  rowwise() %>%
+  mutate(clinic_score = sum(c_across(ends_with("_z")), na.rm = TRUE)) %>%
+  ungroup() %>%
+  # Join with clinic clusters
+  left_join(clinic_clusters %>% select(patient_id, cluster),
+            by = "patient_id") %>%
+  rename(clinic_cluster = cluster) %>%
+  # Add profile labels
+  mutate(
+    clinic_profile = factor(
+      c("Steady Regulars", "At-Risk Escalators",
+        "High Touch, Low Risk", "Disengaged Non-escalators")[as.integer(clinic_cluster)],
+      levels = c("Steady Regulars", "At-Risk Escalators",
+                 "High Touch, Low Risk", "Disengaged Non-escalators")
+    )
+  ) %>%
+  select(patient_id, clinic_score, clinic_cluster, clinic_profile)
+
+# Append Clinic Scores to features_pt_with_scores
+features_pt_var_scores <- features_pt_var_scores %>%
+  left_join(clinic_scores, by = "patient_id")
+
+# View for Active Users
+features_pt_var_scores %>%
+  #filter(status == "Active User") %>%
+  select(patient_id, engagement_cluster, clinic_cluster, clinic_score, clinic_profile)
+
+
+```
+
+
+# Operational Features
+```{r}
+library(dplyr)
+library(tidyr)
+
+# Subset operational variables (exclude patient_id)
+ops_data <- features_pt_var %>%
+  select(all_of(vars_operations)) %>%
+  drop_na()  # Drop rows with any missing values
+
+# Scale the engagement data for clustering
+ops_scaled <- scale(ops_data)
+
+# Elbow method
+fviz_nbclust(ops_scaled, kmeans, method = "wss") + theme_minimal()
+
+# Silhouette method
+fviz_nbclust(ops_scaled, kmeans, method = "silhouette") + theme_minimal()
+
+```
+
+```{r}
+set.seed(123)
+k <- 6  # choose from elbow/silhouette
+ops_kmeans <- kmeans(ops_scaled, centers = k, nstart = 25)
+
+# Add cluster labels to data
+ops_clusters <- as.data.frame(ops_scaled) %>%
+  mutate(cluster = factor(ops_kmeans$cluster))
+
+fviz_cluster(ops_kmeans, data = ops_scaled,
+             geom = "point", ellipse.type = "convex",
+             main = "Clinical Clusters")
+
+cluster_summary <- ops_clusters %>%
+  group_by(cluster) %>%
+  summarise(across(everything(), mean, na.rm = TRUE))
+
+
+print(cluster_summary)
+
+# Join patient IDs to the cluster assignments
+ops_clusters <- ops_clusters %>%
+  mutate(patient_id = patient_ids)  # Add the original IDs
+
+# Summarise clusters with counts and patient ID lists
+cluster_counts <- ops_clusters %>%
+  group_by(cluster) %>%
+  summarise(
+    n_patients = n(),
+    patient_ids = paste(patient_id, collapse = ", "),
+    .groups = "drop"
+  )
+
+print(cluster_counts)
+```
+
+1. Patient-Centric Interpretation of Operational Clusters
+Your operational features (vars_operations) describe how patients interact with sites (e.g., orders, activations, escalations, exams). Reframing the clusters in patient terms yields:
+
+Cluster	Size	Patient-Level Behavior	Possible Label
+1	13	Patients at stable but lightly active sites; occasional exams, low risk	Steady Participants
+2	4	Patients at struggling, high-escalation sites; often experience friction or service gaps	Frustrated / At-Risk Patients
+3	5	Patients at small, efficient sites; receive focused attention, low escalations	Engaged Niche Patients
+4	8	Patients at highly optimized sites; frequent exams, strong activation, smooth experience	Well-Supported Patients
+5	1	Patient(s) at failing sites; face long enrollment times, very high dropoff	Neglected / Critical Outlier
+6	31	Patients at average sites; typical experience, some engagement but not high-touch	Typical Network Patients
+
+2. Interpretation
+Clusters 2 & 5 → Patients likely to have negative experiences due to site operational issues (long activation times, escalations, dropoffs).
+
+Clusters 3 & 4 → Patients receive effective, consistent, and supportive service, likely leading to high satisfaction and adherence.
+
+Cluster 6 → Represents the baseline patient journey; improvements here scale across the network.
+
+Cluster 1 → Patients have stable, low-intensity engagement, may be steady but under-activated.
+
+3. Recommended Patient-Focused Interventions
+Support Frustrated/At-Risk Patients (Cluster 2 & 5)
+
+Proactive outreach and white-glove support
+
+Trigger alerts for long activations or repeated escalations
+
+Map patient churn risk to these clusters
+
+Amplify Best Practices from Engaged Patients (Cluster 3 & 4)
+
+Capture what makes these site-patient relationships smooth (e.g., quick activations, responsive staff)
+
+Use as mentorship or model sites for Cluster 1 & 6
+
+Nudge Typical Patients (Cluster 6)
+
+Simple interventions: reminders, gamification, automated follow-ups
+
+Move patients gradually toward Cluster 4 behaviors
+
+Re-engage Steady Participants (Cluster 1)
+
+Encourage exam participation
+
+Offer site-driven engagement campaigns (education, loyalty incentives)
+
+4. Proposed Patient-Centric Cluster Labels
+Steady Participants
+
+Frustrated / At-Risk Patients
+
+Engaged Niche Patients
+
+Well-Supported Patients
+
+Neglected / Critical Outlier
+
+Typical Patients
+
+### Operations Score
+
+```{r}
+
+# Compute Operations Score and Cluster Info
+features_operations <- features_pt_var %>%
+  # Standardize operations features
+  mutate(across(all_of(vars_operations), scale, .names = "{.col}_z")) %>%
+  rowwise() %>%
+  mutate(operations_score = sum(c_across(ends_with("_z")), na.rm = TRUE)) %>%
+  ungroup() %>%
+  # Join with operations clusters
+  left_join(ops_clusters %>% select(patient_id, cluster),
+            by = "patient_id") %>%
+  rename(operations_cluster = cluster) %>%
+  # Add human-readable profile labels (optional)
+  mutate(
+    operations_profile = factor(
+      c("Steady Participants", "Frustrated/At-Risk Patients",
+        "Engaged Niche Patients", "Well-Supported Patients")[as.integer(operations_cluster)],
+      levels = c("Steady Participants", "Frustrated/At-Risk Patients",
+                 "Engaged Niche Patients", "Well-Supported Patients")
+    )
+  ) %>%
+  select(patient_id, operations_score, operations_cluster, operations_profile)
+
+# Combine all three scores into one table
+features_pt_var_scores <- features_pt_var_scores %>%
+  left_join(features_operations, by = "patient_id")
+
+# View a clean subset
+features_pt_var_scores %>%
+  select(patient_id,
+         engagement_cluster, engagement_score,
+         clinic_cluster, clinic_score,
+         operations_cluster, operations_score)
+```
+
+# Engagement x Clinic with Operations
+
+```{r}
+library(ggplot2)
+library(ggrepel)
+
+# Use the unified scores table
+plot_data <- features_pt_var_scores
+
+# Compute medians for quadrant lines
+engagement_mid <- median(plot_data$engagement_score, na.rm = TRUE)
+clinic_mid <- median(plot_data$clinic_score, na.rm = TRUE)
+operations_mid <- median(plot_data$operations_score, na.rm = TRUE)
+
+# Define corners for quadrant labels
+x_min <- min(plot_data$engagement_score, na.rm = TRUE)
+x_max <- max(plot_data$engagement_score, na.rm = TRUE)
+y_min <- min(plot_data$clinic_score, na.rm = TRUE)
+y_max <- max(plot_data$clinic_score, na.rm = TRUE)
+
+ggplot(plot_data, aes(
+  x = engagement_score, 
+  y = clinic_score,
+  color = operations_score,
+  label = patient_id
+)) +
+  geom_point(size = 3, alpha = 0.8) +
+  geom_vline(xintercept = engagement_mid, linetype = "dashed", color = "grey40") +
+  geom_hline(yintercept = clinic_mid, linetype = "dashed", color = "grey40") +
+  ggrepel::geom_text_repel(color = "black", size = 3, max.overlaps = 20) +
+  scale_color_gradient2(
+    low = "red",
+    mid = "yellow",
+    high = "green",
+    midpoint = operations_mid
+  ) + 
+  # Quadrant labels (adjust as needed)
+  annotate("text", x = x_max, y = y_max,
+           label = "Maintain Engagement", color = "black", size = 3, fontface = "bold", hjust = 1, vjust = 1) +
+  annotate("text", x = x_min, y = y_max,
+           label = "Re-engage Clinically", color = "black", size = 3, fontface = "bold", hjust = 0, vjust = 1) +
+  annotate("text", x = x_max, y = y_min,
+           label = "Boost Engagement", color = "black", size = 3, fontface = "bold", hjust = 1, vjust = 0) +
+  annotate("text", x = x_min, y = y_min,
+           label = "High Priority", color = "black", size = 3, fontface = "bold", hjust = 0, vjust = 0) +
+  labs(
+    title = "Patient Quadrant: Engagement vs Clinical Score",
+    x = "Engagement Score",
+    y = "Clinical Score",
+    color = "Operations Score"
+  ) +
+  theme_minimal(base_size = 14)
+
+
+```
+
+```{r}
+
+library(dplyr)
+
+# Compute medians for quadrant separation
+engagement_mid <- median(features_pt_var_scores$engagement_score, na.rm = TRUE)
+clinic_mid <- median(features_pt_var_scores$clinic_score, na.rm = TRUE)
+
+# Assign quadrant labels
+features_pt_summary <- features_pt_var_scores %>%
+  mutate(
+    quadrant = case_when(
+      engagement_score >= engagement_mid & clinic_score >= clinic_mid ~ "Maintain Engagement",
+      engagement_score < engagement_mid & clinic_score >= clinic_mid ~ "Re-engage Clinically",
+      engagement_score >= engagement_mid & clinic_score < clinic_mid ~ "Boost Engagement",
+      TRUE ~ "High Priority"
+    )
+  )
+
+# Create summary table
+quadrant_summary <- features_pt_summary %>%
+  group_by(quadrant) %>%
+  summarise(
+    patient_count = n(),
+    avg_engagement_score = round(mean(engagement_score, na.rm = TRUE), 2),
+    avg_clinic_score = round(mean(clinic_score, na.rm = TRUE), 2),
+    avg_operations_score = round(mean(operations_score, na.rm = TRUE), 2),
+    patient_ids = paste(patient_id, collapse = ", "),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(patient_count))
+
+quadrant_summary
+
+```
+
+# Integrate scores into full data variable set
+
+```{r}
+library(dplyr)
+
+class(features_pt_vars)
+class(features_pt_var_scores)
+
+
+
+# Join patient-level scores with original features
+features_pt_full <- features_pt_vars %>%
+  left_join(
+    features_pt_var_scores %>%
+      select(
+        patient_id,
+        engagement_score,
+        engagement_cluster,
+        engagement_profile,
+        clinic_score,
+        clinic_cluster,
+        clinic_profile,
+        operations_score,
+        operations_cluster,
+        operations_profile
+      ),
+    by = "patient_id"
+  )
+
+# Preview
+features_pt_full %>%
+  head()
+
+```
+
+
+#Bi-varaite with new scores
+
+```{r}
+
+# bivariate_analysis <- function(df, var_x, var_y, show_table = TRUE, show_test = TRUE)
+
+bivariate_analysis(features_pt_var_scores, "health_system_provider_id", "engage_score", show_table = TRUE)
+
+```
+
+# Update SanKey
+
+```{r}
+library(dplyr)
+library(networkD3)
+
+# 1️⃣ Compute funnel metrics
+funnel <- data %>%
+  mutate(
+    is_activated = !is.na(enrollment_activation_date),
+    used_app = daily_utilization > 0,
+    no_app_use = is_activated & daily_utilization == 0
+  ) %>%
+  summarise(
+    orders = n(),
+    activated_pop = sum(is_activated, na.rm = TRUE),
+    not_activated_pop = sum(!is_activated, na.rm = TRUE),
+    active_pop = sum(used_app, na.rm = TRUE),
+    non_active_pop = sum(no_app_use, na.rm = TRUE)
+  )
+
+# 2️⃣ Engagement Funnel (clustered active users)
+funnel_engage <- features_pt_scores %>%
+  filter(!is.na(engagement_profile)) %>%
+  group_by(engagement_profile) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Compute unclassified active users
+unclassified_count <- funnel$active_pop - sum(funnel_engage$count)
+
+# 3️⃣ Define Nodes
+nodes <- data.frame(name = c(
+  "Ordered",            # 0
+  "Activated",          # 1
+  "Not Activated",      # 2
+  "Active Users",       # 3
+  "Non-Active Users",   # 4
+  "Unclassified Active",# 5
+  as.character(funnel_engage$engagement_profile) # 6+
+))
+
+# 4️⃣ Define Links
+# Scale counts so they sum to active_pop
+scale_factor <- funnel$active_pop / sum(funnel_engage$count)
+funnel_engage_scaled <- funnel_engage %>%
+  mutate(count = round(count * scale_factor))
+
+# Use scaled counts for Sankey
+nodes <- data.frame(name = c(
+  "Ordered", "Activated", "Not Activated", 
+  "Active Users", "Non-Active Users",
+  as.character(funnel_engage_scaled$engagement_profile)
+))
+
+links <- data.frame(
+  source = c(0,0,1,1,rep(3,nrow(funnel_engage_scaled))),
+  target = c(1,2,3,4,5:(5+nrow(funnel_engage_scaled)-1)),
+  value  = c(
+    funnel$activated_pop,
+    funnel$not_activated_pop,
+    funnel$active_pop,
+    funnel$non_active_pop,
+    funnel_engage_scaled$count
+  )
+)
+
+
+# 5️⃣ Sankey Visualization
+sankey <- sankeyNetwork(
+  Links = links,
+  Nodes = nodes,
+  Source = "source",
+  Target = "target",
+  Value = "value",
+  NodeID = "name",
+  fontSize = 14,
+  nodeWidth = 30,
+  sinksRight = FALSE
+)
+
+sankey
+
+
+```
+
+
+```{r}
+
+library(dplyr)
+
+# Assume funnel and funnel_engage_scaled already exist (from Option 2)
+# funnel has: orders, activated_pop, not_activated_pop, active_pop, non_active_pop
+
+# 1. Build flow summary table
+flow_summary <- tibble(
+  Stage_From = c(
+    "Ordered", "Ordered",          # First split
+    "Activated", "Activated",      # Second split
+    rep("Active Users", nrow(funnel_engage_scaled)) # Third split
+  ),
+  Stage_To = c(
+    "Activated", "Not Activated",
+    "Active Users", "Non-Active Users",
+    as.character(funnel_engage_scaled$engagement_profile)
+  ),
+  Count = c(
+    funnel$activated_pop,
+    funnel$not_activated_pop,
+    funnel$active_pop,
+    funnel$non_active_pop,
+    funnel_engage_scaled$count
+  )
+)
+
+# 2. Add cumulative % of total orders
+flow_summary <- flow_summary %>%
+  mutate(
+    Percent_Orders = round(100 * Count / funnel$orders, 1)
+  )
+
+# 3. Print table
+flow_summary
+
+
+```
+
+```{r}
+library(dplyr)
+
+features_pt_full <- features_pt %>%
+  left_join(
+    features_pt_var_scores %>%
+      select(
+        patient_id,
+        engagement_score,
+        engagement_cluster,
+        engagement_profile,
+        clinic_score,
+        clinic_cluster,
+        clinic_profile,
+        operations_score,
+        operations_cluster,
+        operations_profile
+      ),
+    by = "patient_id"
+  )
+
+head(features_pt_full)
+
+
+# Filter for Active Users
+active_summary <- features_pt_full %>%
+  filter(status == "Active User") %>%
+  summarise(
+    total_patients        = n(),
+    mean_engagement_score = mean(engagement_score, na.rm = TRUE),
+    median_engagement_score = median(engagement_score, na.rm = TRUE),
+    sd_engagement_score   = sd(engagement_score, na.rm = TRUE),
+    mean_clinic_score     = mean(clinic_score, na.rm = TRUE),
+    median_clinic_score   = median(clinic_score, na.rm = TRUE),
+    sd_clinic_score       = sd(clinic_score, na.rm = TRUE),
+    mean_operations_score = mean(operations_score, na.rm = TRUE),
+    median_operations_score = median(operations_score, na.rm = TRUE),
+    sd_operations_score   = sd(operations_score, na.rm = TRUE)
+  )
+
+active_summary
+```
+
+
+```{r}
+# Filter for Active Users
+library(skimr)
+
+features_pt_full %>%
+  filter(status == "Active User") %>%
+  skim()
+
+```

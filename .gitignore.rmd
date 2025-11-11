@@ -1,0 +1,20 @@
+# R/RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+
+# Output and cache
+output/
+*.html
+*.pdf
+*.docx
+*_cache/
+*_files/
+
+# Data (optional - if sensitive)
+data/*.xlsx
+
+# OS files
+.DS_Store
+Thumbs.db
